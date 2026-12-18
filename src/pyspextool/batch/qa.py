@@ -79,6 +79,7 @@ def nicedate(
 	if output==ut_date: logger.warning(' nicedate cannot covert UT date {}'.format(ut_date))
 	return output
 
+
 #############################
 ##### QUALITY ASSURANCE #####
 #############################
