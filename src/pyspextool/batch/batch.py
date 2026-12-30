@@ -1386,9 +1386,9 @@ def readDriver(
 	lines = list(filter(lambda x: (x != ''), lines))
 	lines = list(filter(lambda x: (x != '\n'), lines))
 	lines = list(filter(lambda x: (x[0] != '#'), lines))
-	klines = list(filter(lambda x: STANDARD_PARAMETERS_REQUIRED['KEY'] not in x, klines))
+	klines = list(filter(lambda x: STANDARD_PARAMETERS_REQUIRED['KEY'] not in x, lines))
 	klines = list(filter(lambda x: TARGET_PARAMETERS_REQUIRED['KEY'] not in x, klines))
-	klines = list(filter(lambda x: ('=' in x), lines))
+	klines = list(filter(lambda x: ('=' in x), klines))
 	klines = [l.replace(' ','').replace('\n','') for l in klines]
 	new_kpar = dict([l.strip().split('=') for l in klines])
 	parameters.update(new_kpar)
