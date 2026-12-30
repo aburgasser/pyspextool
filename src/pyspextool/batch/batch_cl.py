@@ -10,7 +10,7 @@
 import argparse
 import copy
 import logging
-logger = logging.getLogger(__name__)
+logger = logging.getLogger('pyspextool.batch.batch_cl')
 import os
 import pandas as pd
 from pathlib import Path
@@ -25,7 +25,7 @@ DRIVER_FILE_PREFIX_DEFAULT = 'driver'
 VERSION = batch.VERSION
 AUTHORS = [
 	'Adam Burgasser',
-	'Vivian Liu'
+	'Vivian Liu',
 	'Jean Marroquin',
 	'Evan Watson']
 
@@ -136,7 +136,7 @@ class runBatch():
 		args = vars(parser.parse_args())
 		folders = args['inputs']
 		driver_file = args['d']
-		log_file_prefix = args['l'].replace('.html','').replace('.txt','').replace('.csv','')
+		log_file_prefix = [os.path.splitext(x)[0] if x.endswith(('.html','.txt','.csv')) else x for x in args['l']]
 		base_folder = ''
 
 # give version number (only)
@@ -229,7 +229,7 @@ class runBatch():
 ##################
 
 # generate log csv and html files and put in qa folder
-		if log_file_prefix=='': log_file_prefix = '{}_{}'.format(LOG_FILE_PREFIX_DEFAULT,(os.path.abspath(base_folder)).split(os.sep)[-1])
+		if len(log_file_prefix)==0: log_file_prefix = '{}_{}'.format(LOG_FILE_PREFIX_DEFAULT,(os.path.abspath(base_folder)).split(os.sep)[-1])
 		else: log_file_prefix = log_file_prefix[0]
 		log_file = os.path.join(folders[3],log_file_prefix+'.csv')
 		# makelog = not os.path.exists(log_file)
@@ -252,7 +252,7 @@ class runBatch():
 
 # only log ==> quit
 		if args['only_log']==True: 
-			logger.info('\n\nLog files {} and {} created.'.format(logfile,log_file.replace('.csv','.html')))
+			logger.info('\n\nLog files {} and {} created.'.format(log_file,log_file.replace('.csv','.html')))
 			return
 
 #####################
@@ -326,7 +326,7 @@ class runBatch():
 			if args['no_calibrate']==True: 
 				par['FLUXTELL']=False
 				for x in ['CALIBRATIONS','PROFILE-CHECK','EXTRACT','COMBINE','MERGE','RENAME']: par[x] = True
-			if args['no_stitch']==True: 
+			if args['no_stitch']==True or args['no_merge']==True: 
 				par['MERGE']=False
 				for x in ['CALIBRATIONS','PROFILE-CHECK','EXTRACT','COMBINE','FLUXTELL','RENAME']: par[x] = True
 			if args['no_rename']==True: 
@@ -350,7 +350,7 @@ class runBatch():
 			if args['only_fluxtell']==True: 
 				par['FLUXTELL']=True
 				for x in ['CALIBRATIONS','PROFILE-CHECK','EXTRACT','COMBINE','MERGE','RENAME']: par[x] = False
-			if args['only_stitch']==True: 
+			if args['only_stitch']==True or args['only_merge']==True: 
 				par['MERGE']=True
 				for x in ['CALIBRATIONS','PROFILE-CHECK','EXTRACT','COMBINE','FLUXTELL','RENAME']: par[x] = False
 			if args['only_rename']==True: 
