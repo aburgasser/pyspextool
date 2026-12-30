@@ -1444,7 +1444,7 @@ def readDriver(
 					kys = [par,*EXTRACTION_PARAMETERS_OPTIONAL[par]['alt']]
 					for k in kys:
 						if k in list(options.keys()): 
-							dp.loc[i,'ORDERS'] = str(options[k]).strip()
+							dp.loc[i,par] = int(options[k]) if par=='SCALE_ORDER' else str(options[k]).strip()
 							del options[k]
 
 # do individual extractions or combine images? (True/False)
