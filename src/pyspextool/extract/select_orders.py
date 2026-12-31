@@ -176,7 +176,7 @@ def select_orders(
 
     # Make sure multiple operations were not requested.
 
-    if sum(x is not None for x in (include, exclude, testsnr_psAminB)) != 1:
+    if sum((include is not None, exclude is not None, testsnr_psAminB is True)) != 1:
         message = "Select only one of `include`, `exclude`, `testsnr_psAminB`."
         raise pySpextoolError(message)
 
