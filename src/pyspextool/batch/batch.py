@@ -109,6 +109,9 @@ DEAD_COLUMN_FOLDER_SUFFIX = '_repaired'
 # a dead channel is 64 columns; more than this in one frame is a partial readout, which cannot be repaired
 DEAD_COLUMN_MAX = 64
 
+# smallest number of flats that makes a usable flat field
+CALIBRATION_MIN_FLATS = 2
+
 # arc frames with the lamp on and off
 ARC_LAMP_KEYWORD = 'ARG_SRC'
 ARC_PAIR_SETTINGS = ['GRAT','SLIT','ITIME','CO_ADDS','DIVISOR']
@@ -1071,6 +1074,37 @@ def repairData(folder,outfolder=''):
 	return outfolder,numbers,arcs,partial
 
 
+def ignoreIncompleteCalibrations(dp):
+	'''
+	Purpose
+	-------
+	Finds calibration sets that have no arcs, or fewer than CALIBRATION_MIN_FLATS flats, and sets their type to "ignore" 
+	in the log. A set is an unbroken run of calibration file numbers in one mode.
+
+	Parameters
+	----------
+	dp : pandas DataFrame
+		log entries; this is changed in place
+
+	Outputs
+	-------
+	list of the sets that were ignored, e.g. ['353-354']
+	'''
+	cals = dp[(dp['TYPE']=='calibration') & dp['NAME'].isin([FLAT_NAME,ARC_NAME])]
+	number = [re.search(r'(\d+)\.[ab]\.fits',str(x)) for x in cals['FILE']]
+	cals = cals[[x!=None for x in number]].assign(NUMBER=[int(x.group(1)) for x in number if x!=None])
+	ignored = []
+	for m in sorted(set(cals['MODE'])):
+		dpm = cals[cals['MODE']==m].sort_values('NUMBER')
+		for _,dps in dpm.groupby((dpm['NUMBER'].diff()>1).cumsum()):
+			nflat,narc = np.sum(dps['NAME']==FLAT_NAME),np.sum(dps['NAME']==ARC_NAME)
+			if nflat>=CALIBRATION_MIN_FLATS and narc>0: continue
+			ignored.append('{:.0f}-{:.0f}'.format(dps['NUMBER'].min(),dps['NUMBER'].max()))
+			dp.loc[dps.index,'TYPE'] = 'ignore'
+			logger.warning(' Calibration set {} in mode {} is incomplete ({:.0f} flats, {:.0f} arcs); set to ignore'.format(ignored[-1],m,nflat,narc))
+	return ignored
+
+
 def matchCalibrations(dpcals,dpsrc):
 	'''
 	Purpose
@@ -1271,6 +1305,7 @@ def processFolder(folder,verbose=False):
 		if verbose==True: logger.warning('No flat lamp files identified in {}'.format(folder))
 # critical failure - only calibration files
 	if len(names)==0:
+		ignoreIncompleteCalibrations(dp)
 		if verbose==True: logger.warning('No science files identified in {}'.format(folder))
 		return dp
 
@@ -1411,6 +1446,9 @@ def processFolder(folder,verbose=False):
 
 # drop frames with a partial readout
 	dropPartialReadouts(dp,partial)
+
+# ignore calibration sets without flats or arcs
+	ignoreIncompleteCalibrations(dp)
 
 # No standards? throw a warning
 	dpt = dp[dp['TYPE']=='standard']
@@ -2112,6 +2150,9 @@ def writeDriver(dp,driver_file='driver.txt',data_folder='',options={},create_fol
 	if np.sum(movie)>0:
 		logger.warning(' Skipping {:.0f} movie files'.format(np.sum(movie)))
 		dpc = dpc[~movie].reset_index(drop=True)
+
+# leave out calibration sets without flats or arcs, for logs made before this was checked
+	ignoreIncompleteCalibrations(dpc)
 
 # some file name work
 	dpc['PREFIX'] = [x.replace('.a.fits','').replace('.b.fits','') for x in dpc['FILE']]

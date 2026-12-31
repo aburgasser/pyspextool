@@ -81,6 +81,24 @@ def test_drop_partial_readouts():
     assert batch.dropPartialReadouts(dp, bad[1:]) == []
 
 
+def test_ignore_incomplete_calibrations():
+    def rows(first, names, mode):
+        return [{"FILE": f"{n[:4].strip('_')}{first+i:04d}.a.fits", "NAME": n, "MODE": mode,
+                 "TYPE": "calibration"} for i, n in enumerate(names)]
+    flat, arc = batch.FLAT_NAME, batch.ARC_NAME
+    dp = pd.DataFrame(
+        rows(1, [flat] * 5 + [arc], "SXD")         # complete
+        + rows(7, [flat] * 5, "LXD2.1")            # no arcs, right after another mode
+        + rows(20, [arc] * 2, "SXD")               # no flats
+        + rows(30, [arc, flat, flat], "Prism")     # complete
+        + rows(40, [flat, arc], "Prism")           # one flat
+        + [{"FILE": "spc0050.a.fits", "NAME": "T", "MODE": "SXD", "TYPE": "target"}])
+    assert sorted(batch.ignoreIncompleteCalibrations(dp)) == ["20-21", "40-41", "7-11"]
+    assert list(dp["TYPE"]) == (["calibration"] * 6 + ["ignore"] * 7
+                                + ["calibration"] * 3 + ["ignore"] * 2 + ["target"])
+    assert batch.ignoreIncompleteCalibrations(dp) == []
+
+
 def test_match_calibrations():
     # sets taken before and after a target, the second at a very different airmass
     cals = pd.DataFrame({
