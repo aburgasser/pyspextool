@@ -210,6 +210,19 @@ def define_aperture_parameters(
                     message = "`psf_radius` must be >= `aperture_radii`."
                     raise pySpextoolError(message)
 
+                # Make sure the PSF regions of neighboring apertures do not overlap
+
+                positions = np.sort(extract.state["aperture_positions"], axis=1)
+                if positions.shape[1] > 1:
+                    limit = np.nanmin(np.diff(positions, axis=1)) / 2
+                    if psf_radius >= limit:
+                        message = (
+                            f"`psf_radius` = {psf_radius} is too large: the apertures "
+                            f"are only {2*limit:.1f} arcsec apart.  Use a value "
+                            f"below {limit:.1f}, e.g. psf={limit-0.2:.1f}."
+                        )
+                        raise pySpextoolError(message)
+
         #
         # Store the results
         #
