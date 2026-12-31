@@ -1414,28 +1414,28 @@ def readDriver(
 # special for guess apertures
 			for k in ['GUESS','TRY','MAYBE']:
 				if k in list(options.keys()):
-					dp['APERTURE_METHOD'].iloc[i] = 'guess'
-					dp['APERTURE_POSITIONS'].iloc[i] = [float(x) for x in options[k].split(',')]
+					dp.at[dp.index[i],'APERTURE_METHOD'] = 'guess'
+					dp.at[dp.index[i],'APERTURE_POSITIONS'] = [float(x) for x in options[k].split(',')]
 					del options[k]
 # special for fixed apertures
 			for k in ['FIXED','FORCE','FIX']:
 				if k in list(options.keys()):
-					dp['APERTURE_METHOD'].iloc[i] = 'fixed'
-					dp['APERTURE_POSITIONS'].iloc[i] = [float(x) for x in options[k].split(',')]
+					dp.at[dp.index[i],'APERTURE_METHOD'] = 'fixed'
+					dp.at[dp.index[i],'APERTURE_POSITIONS'] = [float(x) for x in options[k].split(',')]
 					del options[k]
 # number of apertures
 			par = 'NAPS'
 			kys = [par,*EXTRACTION_PARAMETERS_OPTIONAL[par]['alt']]
 			for k in kys:
 				if k in list(options.keys()):
-					try: dp[par].iloc[i] = int(options[k])
+					try: dp.at[dp.index[i],par] = int(options[k])
 					except: logger.warning(' Could not interpret {} = {} which must be an int; retaining {}'.format(par,options[k],dp[par].iloc[i]))
 					del options[k]
 # nodding mode
 			for k in ['NOD','SUB','SUBTRACT']:
 				if k in list(options.keys()):
 					if str(options[k]).strip().upper() in EXTRACTION_NODS:
-						dp['NOD'].iloc[i] = str(options[k]).strip().upper()
+						dp.at[dp.index[i],'NOD'] = str(options[k]).strip().upper()
 					del options[k]
 
 # downselect orders and set scaling order (don't do for prism!)
@@ -1452,23 +1452,23 @@ def readDriver(
 				kys = [par,*EXTRACTION_PARAMETERS_OPTIONAL[par]['alt']]
 				for k in kys:
 					if k in list(options.keys()): 
-						if str(options[k]).upper() in ['TRUE','YES','Y','T']: dp[par].iloc[i] = True
-						if str(options[k]).upper() in ['FALSE','NO','N','F']: dp[par].iloc[i] = False
+						if str(options[k]).upper() in ['TRUE','YES','Y','T']: dp.at[dp.index[i],par] = True
+						if str(options[k]).upper() in ['FALSE','NO','N','F']: dp.at[dp.index[i],par] = False
 						del options[k]
 # set aperture, psf, background widths
 			for par in ['APERTURE','PSF_RADIUS','BACKGROUND_RADIUS','BACKGROUND_WIDTH']:
 				kys = [par,*EXTRACTION_PARAMETERS_OPTIONAL[par]['alt']]
 				for k in kys:
 					if k in list(options.keys()): 
-						try: dp[par].iloc[i] = float(options[k])
+						try: dp.at[dp.index[i],par] = float(options[k])
 						except: logger.warning(' Could not interpret {} = {} which must be an float; retaining {}'.format(par,options[k],dp[par].iloc[i]))
 						del options[k]
 # checks on psf and aperture radii
 			if float(dp['APERTURE'].iloc[i]) > float(dp['PSF_RADIUS'].iloc[i]):
-				dp['PSF_RADIUS'].iloc[i] = dp['APERTURE'].iloc[i]
+				dp.at[dp.index[i],'PSF_RADIUS'] = dp['APERTURE'].iloc[i]
 				logger.info(' Increased PSF_RADIUS for source {} to match APERTURE = {}'.format(dp['NAME'].iloc[i],dp['APERTURE'].iloc[i]))
 			if float(dp['APERTURE'].iloc[i]) > float(dp['BACKGROUND_RADIUS'].iloc[i]):
-				dp['BACKGROUND_RADIUS'].iloc[i] = float(dp['APERTURE'].iloc[i])+0.05
+				dp.at[dp.index[i],'BACKGROUND_RADIUS'] = float(dp['APERTURE'].iloc[i])+0.05
 				logger.info(' Increased BACKGROUND_RADIUS for source {} to match APERTURE = {}'.format(dp['NAME'].iloc[i],dp['APERTURE'].iloc[i]))
 
 # NEED TO CHECK IF ALL STANDARDS REFERENCED IN SCIENCE SETS ARE PRESENT IN STANDARD SETS
