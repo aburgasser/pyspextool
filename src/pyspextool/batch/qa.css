@@ -113,6 +113,7 @@ th, td { padding: 10px; font-size: 0.85em; overflow-wrap: anywhere; vertical-ali
 .sv-exposure { stroke: var(--exposure); stroke-width: 1; }
 .sv-order0 { stroke: var(--order-a); stroke-width: 3; }
 .sv-order1 { stroke: var(--order-b); stroke-width: 3; }
+.sv-zero { stroke: var(--axis); stroke-width: 1; stroke-dasharray: 8 5; }
 .sv-hline { stroke: var(--hline); stroke-width: 1; stroke-dasharray: 4 3; }
 .sv-cross { stroke: var(--axis); }
 .sv-dot { fill: var(--final); stroke: var(--plot); stroke-width: 2; }
@@ -120,6 +121,7 @@ th, td { padding: 10px; font-size: 0.85em; overflow-wrap: anywhere; vertical-ali
 .sv-bar button { padding: 6px 12px; border: 1px solid var(--button); border-radius: 4px; background: var(--button); color: var(--button-text); font: inherit; cursor: pointer; }
 .sv-bar button:hover, .sv-bar button:focus-visible { outline: 2px solid var(--button); outline-offset: 2px; }
 .sv-bar input { accent-color: var(--button); vertical-align: -2px; }
+.sv-bar input[type="number"] { width: 7.5em; padding: 5px 6px; border: 1px solid var(--rule); border-radius: 4px; background: var(--page); color: var(--text); font: inherit; }
 .sv-gap { width: 12px; }
 .sv-readout { min-height: 1.4em; padding-top: 4px; font-size: 14px; white-space: pre-wrap; }
 

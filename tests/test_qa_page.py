@@ -1,4 +1,5 @@
 import os
+import re
 
 import pytest
 
@@ -26,6 +27,18 @@ def test_styles_match_between_files():
         assert "'{}'".format(style) in viewer
     for style in ["dark", "compact"]:
         assert '[data-style="{}"] {{'.format(style) in css
+
+
+def test_viewer_bands_avoid_telluric_bands():
+    with open(qa.QA_PARAMETERS["VIEWER_FILE"]) as f: viewer = f.read()
+    bands = viewer[viewer.index("bands: "):viewer.index("telluric: ")]
+    bands = {b: (float(x), float(y)) for b, x, y in re.findall(r"\['(\w)', ([\d.]+), ([\d.]+)\]", bands)}
+    telluric = viewer[viewer.index("telluric: "):]
+    telluric = re.findall(r"\[([\d.]+), ([\d.]+)\]", telluric[:telluric.index("\n")])
+    assert list(bands) == ["Z", "J", "H", "K", "L", "M"]
+    for lo, hi in bands.values():
+        assert lo < hi
+        assert all(hi <= float(a) or lo >= float(b) for a, b in telluric)
 
 
 def test_hlines():

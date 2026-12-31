@@ -31,8 +31,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
 const SV = {
   width: 960, height: 400, margin: {top: 42, right: 16, bottom: 44, left: 64},
-  bands: [['Z', 0.95, 1.12], ['J', 1.12, 1.35], ['H', 1.42, 1.80], ['K', 1.95, 2.45]],
-  telluric: [[1.35, 1.42], [1.80, 1.95]]   // strongest H2O absorption
+  bands: [['Z', 0.95, 1.12], ['J', 1.12, 1.35], ['H', 1.42, 1.80], ['K', 1.95, 2.45], ['L', 2.87, 4.15], ['M', 4.55, 5.30]],
+  telluric: [[1.35, 1.42], [1.80, 1.95], [2.50, 2.87], [4.15, 4.55]]   // strongest H2O and CO2 absorption
 };
 
 function svSetup(div) {
@@ -53,7 +53,8 @@ function svDraw(div, spec) {
   const m = SV.margin, W = SV.width, H = SV.height, id = 'clip-' + div.dataset.key.replace(/[^\w-]/g, '_');
   const final = spec.series.filter(s => s.kind === 'final');
   const full = [d3.min(final, s => d3.min(s.x)), d3.max(final, s => d3.max(s.x))];
-  const state = {mode: 'flux', unc: true, telluric: true, hlines: false, order: false, exposure: false, x: full};
+  const state = {mode: 'flux', unc: true, telluric: true, hlines: false, order: false, exposure: false, x: full,
+    y: {flux: [null, null], snr: [null, null]}};   // fixed vertical limits; null means automatic
 
   const root = d3.create('div').attr('class', 'sv');
 
@@ -81,6 +82,25 @@ function svDraw(div, spec) {
   if (spec.series.some(s => s.kind === 'order')) toggle('order', 'Orders');
   if (spec.series.some(s => s.kind === 'exposure')) toggle('exposure', 'Individual exposures');
 
+  // vertical limits, in the units of the axis; an empty box is automatic
+  const ybar = root.append('div').attr('class', 'sv-bar');
+  const yname = ybar.append('span');
+  const ybox = ['minimum', 'maximum'].map((name, i) => {
+    if (i) ybar.append('span').text('to');
+    return ybar.append('input').attr('type', 'number').attr('step', 'any').on('change', () => {
+      const r = ybox.map(b => b.node().value === '' ? null : +b.node().value);
+      fixY(r);
+    });
+  });
+  ybar.append('button').text('Auto scale').on('click', () => fixY([null, null]));
+  const yerr = ybar.append('span').attr('role', 'status');
+  const fixY = r => {
+    const auto = limits(), lo = r[0] === null ? auto[0] : r[0], hi = r[1] === null ? auto[1] : r[1];
+    if (lo >= hi) { yerr.text('The minimum must be below the maximum.'); return; }
+    state.y[state.mode] = r;
+    draw();
+  };
+
   // plot
   const svg = root.append('svg').attr('viewBox', [0, 0, W, H]).attr('role', 'img').attr('aria-label', 'Spectrum ' + spec.title);
   svg.append('clipPath').attr('id', id).append('rect')
@@ -88,7 +108,7 @@ function svDraw(div, spec) {
   const x = d3.scaleLinear().range([m.left, W - m.right]);
   const y = d3.scaleLinear().range([H - m.bottom, m.top]);
   const body = svg.append('g').attr('clip-path', `url(#${id})`);
-  const gTell = body.append('g'), gLines = body.append('g'), gBack = body.append('g'), gFinal = body.append('g');
+  const gTell = body.append('g'), zero = body.append('line').attr('class', 'sv-zero').attr('x1', m.left).attr('x2', W - m.right), gLines = body.append('g'), gBack = body.append('g'), gFinal = body.append('g');
   const gLabels = svg.append('g').attr('class', 'sv-olabel'), gHI = svg.append('g').attr('class', 'sv-hlabel');
   const olab = svg.append('text').attr('class', 'sv-olabel').attr('x', m.left - 8).attr('y', m.top - 26).attr('text-anchor', 'end').text('Order');
   const gx = svg.append('g').attr('class', 'sv-axis').attr('transform', `translate(0,${H - m.bottom})`);
@@ -99,7 +119,7 @@ function svDraw(div, spec) {
   cross.append('line').attr('y1', m.top).attr('y2', H - m.bottom).attr('class', 'sv-cross');
   cross.append('circle').attr('r', 4).attr('class', 'sv-dot');
   const readout = root.append('div').attr('class', 'sv-readout');
-  const hint = 'Drag across the plot to zoom. Double-click to reset. Move the pointer to read values.';
+  const hint = 'Drag across the plot to zoom, or along the vertical axis to set its range. Double-click either to reset. Move the pointer to read values.';
   readout.text(hint);
 
   const val = (s, i) => {
@@ -113,12 +133,16 @@ function svDraw(div, spec) {
   const inTelluric = w => SV.telluric.some(b => w > b[0] && w < b[1]);
 
   function limits() {
-    // scale to the visible points outside the noisy telluric bands; in the full view also ignore the most extreme 0.5%
+    // scale to the visible points, without the telluric bands and points far noisier than the rest;
+    // in the full view also ignore the most extreme 0.5%
     let v = [], all = [];
+    const inView = [];
+    final.forEach(s => s.x.forEach((w, i) => { if (w >= state.x[0] && w <= state.x[1] && !inTelluric(w) && s.u[i] !== null) inView.push(s.u[i]); }));
+    const maxUnc = 5 * d3.median(inView);
     final.forEach(s => s.x.forEach((w, i) => {
       if (w < state.x[0] || w > state.x[1]) return;
       const q = val(s, i);
-      if (q !== null) { all.push(q); if (!inTelluric(w)) v.push(q); }
+      if (q !== null) { all.push(q); if (!inTelluric(w) && !(s.u[i] > maxUnc)) v.push(q); }
     }));
     if (v.length < 10) v = all;
     if (!v.length) return [0, 1];
@@ -127,7 +151,7 @@ function svDraw(div, spec) {
     let lo = d3.quantileSorted(v, q), hi = d3.quantileSorted(v, 1 - q);
     const pad = 0.12 * (hi - lo || Math.abs(hi) || 1);
     lo -= pad; hi += pad;
-    if (state.x === full || state.mode === 'snr') lo = Math.min(lo, 0);
+    if (state.x === full || state.mode === 'snr') lo = Math.min(lo, -0.04 * hi);   // keep the zero line in view
     return [lo, hi];
   }
 
@@ -145,7 +169,15 @@ function svDraw(div, spec) {
   }
 
   function draw() {
-    x.domain(state.x); y.domain(limits());
+    const auto = limits(), fixed = state.y[state.mode];
+    x.domain(state.x); y.domain(auto.map((v, i) => fixed[i] === null ? v : fixed[i]));
+    // a limit fixed on one side only can end up beyond the automatic one after zooming; keep the axis the right way up
+    if (y.domain()[0] >= y.domain()[1]) y.domain(fixed[0] === null ? [fixed[1] - 1, fixed[1]] : [fixed[0], fixed[0] + 1]);
+    yname.text(state.mode === 'flux' ? spec.ylabel.split(' ')[0] + ' from' : 'S/N from');
+    yerr.text('');
+    ybox.forEach((b, i) => b.property('value', fixed[i] === null ? '' : fixed[i]).attr('placeholder', d3.format('.3~g')(auto[i]))
+      .attr('aria-label', (i ? 'Maximum' : 'Minimum') + ' of the vertical axis'));
+    zero.style('display', y.domain()[0] < 0 && y.domain()[1] > 0 ? null : 'none').attr('y1', y(0)).attr('y2', y(0));
     gx.call(d3.axisBottom(x).ticks(10)); gy.call(d3.axisLeft(y).ticks(6));
     ylab.text(state.mode === 'flux' ? spec.ylabel : 'Signal to noise per pixel');
     gTell.selectAll('rect').data(state.telluric ? SV.telluric : []).join('rect')
@@ -192,6 +224,15 @@ function svDraw(div, spec) {
       readout.text(`${s.x[i].toFixed(4)} \u00b5m    ${spec.ylabel.split(" ")[0].toLowerCase()} ${(s.f[i] * k).toExponential(3)}    uncertainty ${s.u[i] === null ? 'n/a' : (s.u[i] * k).toExponential(1)}    S/N ${snr}` + (s.order !== null ? `    order ${s.order}` : ''));
     })
     .on('pointerleave', () => { cross.style('display', 'none'); readout.text(hint); });
+
+  // drag along the vertical axis to set its range, double-click it for automatic
+  const ybrush = d3.brushY().extent([[0, m.top], [m.left, H - m.bottom]]).on('end', e => {
+    if (!e.selection) return;
+    const r = [y.invert(e.selection[1]), y.invert(e.selection[0])], digits = 2 - Math.floor(Math.log10(r[1] - r[0]));
+    gYbrush.call(ybrush.move, null);
+    if (e.selection[1] - e.selection[0] > 4) fixY(r.map(v => +v.toFixed(Math.min(Math.max(digits, 0), 20))));
+  });
+  const gYbrush = svg.append('g').call(ybrush).on('dblclick', () => fixY([null, null]));
 
   draw();
   div.replaceChildren(root.node());
