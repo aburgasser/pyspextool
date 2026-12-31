@@ -116,6 +116,9 @@ CALIBRATION_MIN_FLATS = 2
 ARC_LAMP_KEYWORD = 'ARG_SRC'
 ARC_PAIR_SETTINGS = ['GRAT','SLIT','ITIME','CO_ADDS','DIVISOR']
 
+# spectral types of solar-type standards for moving targets; any luminosity class, so giants are included
+SOLAR_STANDARD_RANGE = ['F5','G8']
+
 # common moving targts (upper case only)
 COMMON_MOVING_TARGETS = ['MERCURY','VENUS','JUPITER','SATURN','URANUS','NEPTUNE','PLUTO','EUROPA','CALLISTO','GANYMEDE','IO','TITAN','TRITON','CERES','PALLAS']
 
@@ -905,6 +908,32 @@ def findDeadColumns(image,threshold=DEAD_COLUMN_THRESHOLD):
 	return dead
 
 
+def standardClass(spt):
+	'''
+	Purpose
+	-------
+	Gives the type of standard that a star can be used as, from its spectral type. The luminosity class is not used, 
+	so dwarfs, giants and supergiants are all accepted.
+
+	Parameters
+	----------
+	spt : str
+		spectral type, e.g. 'A0V', 'G5III' or 'F5/6V'
+
+	Outputs
+	-------
+	'A' for B and A stars, 'G' for F and G stars within SOLAR_STANDARD_RANGE, 
+	or '-' if the star is not a standard or has no F or G subtype
+	'''
+	match = re.match(r'(?:sd|esd|d|g|c|k)?([OBAFGKM])(\d+(?:\.\d+)?)?',str(spt).strip())
+	if match==None: return '-'
+	if match.group(1) in ['A','B']: return 'A'
+	if match.group(1) not in ['F','G'] or match.group(2)==None: return '-'
+	number = lambda letter,subtype: 'FG'.index(letter)*10+float(subtype)
+	low,high = [number(x[0],x[1:]) for x in SOLAR_STANDARD_RANGE]
+	return 'G' if low<=number(*match.groups())<=high else '-'
+
+
 def dropPartialReadouts(dp,files):
 	'''
 	Purpose
@@ -1359,9 +1388,7 @@ def processFolder(folder,verbose=False):
 			if matched!=None:
 				for x in list(ACC_COLS.keys()): 
 					dp.loc[dp['NAME']==n,x] = str(matched[ACC_COLS[x]]).replace(' ','')
-	dp['STD_CLASS'] = [x[0] for x in dp['LIT_SPT']]
-	dp['STD_CLASS'] = ['A' if x in ['A','B'] else x for x in dp['STD_CLASS']]
-	dp['STD_CLASS'] = ['G' if x in ['F','G'] else x for x in dp['STD_CLASS']]
+	dp['STD_CLASS'] = [standardClass(x) for x in dp['LIT_SPT']]
 
 # set INITIAL target type based on integration time - VERY BAD GUESS
 	dp.loc[dp['TYPE']=='','TYPE'] = 'target'
@@ -1405,6 +1432,8 @@ def processFolder(folder,verbose=False):
 		dp.loc[(dp['STD_CLASS']=='G') & (dp['TYPE']=='target'),'TYPE'] = 'standard'
 		dp.loc[(dp['STD_CLASS']!='G') & (dp['TYPE']=='standard'),'TYPE'] = 'target'
 		dp.loc[(dp['TYPE']=='target') & (dp['FIX-MOVE']=='fixed'),'FIX-MOVE'] = 'moving'
+# standards are stars, even if the pointing changed between two visits
+	dp.loc[dp['TYPE']=='standard','FIX-MOVE'] = 'fixed'
 
 
 # if standard guess was wrong, reset all standards back to targets

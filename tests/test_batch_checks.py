@@ -81,6 +81,17 @@ def test_drop_partial_readouts():
     assert batch.dropPartialReadouts(dp, bad[1:]) == []
 
 
+@pytest.mark.parametrize("spt, result", [
+    ("A0V", "A"), ("B9.5III", "A"), ("kA5hF0mF2", "A"),
+    ("G2V", "G"), ("G5", "G"), ("G5III", "G"), ("F5V", "G"), ("G8III", "G"),
+    ("F5/6V", "G"), ("G8/K0III", "G"), ("dG2", "G"),
+    ("F4V", "-"), ("F2IV", "-"), ("G9III", "-"), ("K0III", "-"), ("M2", "-"),
+    ("G", "-"), ("-", "-"), ("nan", "-"), ("", "-"),
+])
+def test_standard_class(spt, result):
+    assert batch.standardClass(spt) == result
+
+
 def test_ignore_incomplete_calibrations():
     def rows(first, names, mode):
         return [{"FILE": f"{n[:4].strip('_')}{first+i:04d}.a.fits", "NAME": n, "MODE": mode,
