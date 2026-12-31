@@ -2,7 +2,7 @@
 import numpy as np
 import pytest
 
-from pyspextool.extract.core import make_2d_profile
+from pyspextool.extract.core import make_1d_profile, make_2d_profile
 
 # numpy 2.0 deprecated np.row_stack (it still works, with a warning) and
 # later versions removed it.  Make the warning an error so this test also
@@ -43,3 +43,24 @@ def test_make_2d_profile():
     np.testing.assert_array_equal(angles, order["angles"])
     assert model.shape == (nangles, nwaves)
     assert np.all(np.isfinite(model))
+
+
+def test_bad_detector_row():
+    # A row with no good pixels must not make the whole profile NaN.
+    order = _rectified_order()
+    bad = 12
+    order["image"][bad, :] = 0.0
+    order["badpixel_mask"][bad, :] = 0
+
+    with np.errstate(all="ignore"):
+        _, mean = make_1d_profile(
+            {k: np.copy(v) for k, v in order.items()})[:2]
+        _, model = make_2d_profile(order,
+                                   trace_coefficients=np.array([[0.0]]),
+                                   aperture_radii=np.array([2.0]),
+                                   use_mean_profile=False)
+
+    for profile in (mean, model.mean(axis=1)):
+        assert np.all(np.isfinite(profile))
+        middle = (profile[bad-1] + profile[bad+1]) / 2
+        assert abs(profile[bad] - middle) < 0.005

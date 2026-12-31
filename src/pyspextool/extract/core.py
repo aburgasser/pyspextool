@@ -2561,7 +2561,15 @@ def make_1d_profile(
         weights=np.fliplr(np.rot90(1/var*bdpxmask, 3)),
         goodbad=np.fliplr(np.rot90(bdpxmask, 3)),
         robust_sigma_threshold=robust_sigma_threshold)
-    
+
+    # A row with no good pixels (a bad detector row along the order) is NaN.
+    # Fill it from its neighbors so it does not make the whole profile NaN.
+
+    bad = np.isnan(mean)
+    if bad.any() and not bad.all():
+        mean[bad] = np.interp(angles[bad], angles[~bad], mean[~bad])
+        unc[bad] = np.nanmax(unc)
+
     # Normalize by the total absolute flux and return the results
 
     scale = np.sum(np.abs(mean))    
@@ -2757,14 +2765,24 @@ def make_2d_profile(
             
             yunc = None
 
-        for i in range(nangles):
+        # Rows with no good pixels (a bad detector row along the order) cannot
+        # be fit.  Their coefficients come from the neighboring rows.
+
+        empty = np.nansum(np.abs(img), axis=1) == 0
+
+        for i in np.flatnonzero(~empty):
 
             result = polyfit_1d(wavelengths,normalization_map[i,:],2,
                                 robust={'thresh':3.5,'eps':0.01},
                                 yunc=yunc)
 
             coeffs[i,:] = result['coeffs']
-            
+
+        if empty.any() and not empty.all():
+            for j in range(coeffs.shape[1]):
+                coeffs[empty,j] = np.interp(angles[empty], angles[~empty],
+                                            coeffs[~empty,j])
+
         #
         # Now create the spatial map using the coeffs array
         #
