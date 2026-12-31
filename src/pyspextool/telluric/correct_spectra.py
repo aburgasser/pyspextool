@@ -972,6 +972,25 @@ def _shift_spectra(
         for j in range(config.state["object_napertures"]):
             idx = i * config.state["object_napertures"] + j
 
+            # Skip the shift if the object has too little signal to measure it
+
+            zshift = np.where(
+                (config.state["object_spectra"][idx, 0, :] >= min(ranges[i, :]))
+                & (config.state["object_spectra"][idx, 0, :] <= max(ranges[i, :]))
+            )[0]
+            shift_snr = np.nanmedian(
+                config.state["object_spectra"][idx, 1, zshift]
+                / config.state["object_spectra"][idx, 2, zshift]
+            )
+
+            if not shift_snr >= 10:
+                logging.warning(
+                    f" S/N of {shift_snr:.1f} is too low to measure the telluric "
+                    "shift; using zero shift."
+                )
+                shifts[i, j] = 0.0
+                continue
+
             shifts[i, j] = find_shift(
                 config.state["object_spectra"][idx, 0, :],
                 config.state["object_spectra"][idx, 1, :],
