@@ -184,3 +184,20 @@ def test_order_edges_off_detector():
     bottom = coeffs[0, 0, 0] + coeffs[0, 0, 1] * xranges[0]
     assert np.all(bottom >= 0)
     assert xranges[0][1] < 450
+
+
+def test_combined_sets():
+    def targets(**extra):
+        return {"TARGETS": {
+            "NAME": ["T", "T", "S", "T", "U", "U"],
+            "MODE": ["SXD", "SXD", "SXD", "Prism", "SXD", "SXD"],
+            "SLIT": ["0.5x15"] * 5 + ["0.8x15"],
+            "FIX-MOVE": ["fixed"] * 6,
+            "FILES": ["11-14,19-20", "42-45", "50-53", "60-61", "70-71", "80-81"], **extra}}
+    groups = batch.combinedSets(targets())
+    assert len(groups) == 1  # other modes and slits are not combined
+    assert groups[0]["INDEX"] == [0, 1]
+    assert groups[0]["SETS"] == ["11-20", "42-45"]
+    assert groups[0]["SUFFIX"] == "11-45"
+    assert groups[0]["FILES"] == [11, 12, 13, 14, 19, 20, 42, 43, 44, 45]
+    assert batch.combinedSets(targets(COMBINE_SETS=[True, False] + [True] * 4)) == []

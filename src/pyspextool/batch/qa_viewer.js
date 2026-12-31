@@ -80,7 +80,7 @@ function svDraw(div, spec) {
   toggle('telluric', 'Telluric bands');
   if (spec.hlines.length) toggle('hlines', 'H I lines');
   if (spec.series.some(s => s.kind === 'order')) toggle('order', 'Orders');
-  if (spec.series.some(s => s.kind === 'exposure')) toggle('exposure', 'Individual exposures');
+  if (spec.series.some(s => s.kind === 'exposure')) toggle('exposure', spec.exposures || 'Individual exposures');
 
   // vertical limits, in the units of the axis; an empty box is automatic
   const ybar = root.append('div').attr('class', 'sv-bar');

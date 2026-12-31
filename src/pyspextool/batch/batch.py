@@ -267,6 +267,7 @@ OBSERVATION_PARAMETERS_REQUIRED = {
 EXTRACTION_PARAMETERS_OPTIONAL = {
 #	'USE_STORED_SOLUTION': False,
 	'INDIVIDUAL': {'alt':['IND','EACH','SINGLE'], 'default':True},
+	'COMBINE_SETS': {'alt':['COMBINESETS','COMBSETS'], 'default':True},
 	'IMCOMBINE': {'alt':['COMBINEIMAGE','COMBIMAGE','COMBIM','IMAGECOMBINE','IMCOMB'], 'default':False},
 	'ORDERS': {'alt':['ORDER','ORD'], 'default':None},
 	'SCALE_ORDER': {'alt':['SCLORDER','SCALE','SORDER','SCLORD'], 'default':None},
@@ -1805,7 +1806,7 @@ def readDriver(
 							del options[k]
 
 # do individual extractions or combine images? (True/False)
-			for par in ['INDIVIDUAL','IMCOMBINE']:
+			for par in ['INDIVIDUAL','IMCOMBINE','COMBINE_SETS']:
 				kys = [par,*EXTRACTION_PARAMETERS_OPTIONAL[par]['alt']]
 				for k in kys:
 					if k in list(options.keys()): 
@@ -2585,6 +2586,122 @@ def writeDriver(dp,driver_file='driver.txt',data_folder='',options={},create_fol
 
 
 
+
+
+###################################
+###### COMBINED SOURCE SETS #######
+###################################
+
+def combinedSets(parameters):
+	'''
+	Purpose
+	-------
+	Finds sources that are split into more than one set of files in the driver, for example to match each set to the 
+	standard closest in time and airmass. Sets are grouped if they have the same name, mode, slit and type (fixed or 
+	moving). A set with the option combine_sets=False is left out.
+
+	Parameters
+	----------
+	parameters : dict
+		output of readDriver()
+
+	Outputs
+	-------
+	list of dictionaries, one per source, with keywords
+		NAME, MODE, SLIT, FIX-MOVE : from the driver
+		INDEX : positions of the sets in parameters['TARGETS']
+		SETS : first and last file number of each set, e.g. ['42-53','78-95']
+		FILES : list of all of the file numbers
+		SUFFIX : first and last of all of the file numbers, e.g. '42-95'
+	'''
+	targets = parameters['TARGETS']
+	groups = {}
+	for i in range(len(targets['FILES'])):
+		if 'COMBINE_SETS' in list(targets.keys()) and targets['COMBINE_SETS'][i]==False: continue
+		groups.setdefault(tuple([str(targets[k][i]) for k in ['NAME','MODE','SLIT','FIX-MOVE']]),[]).append(i)
+	output = []
+	for key,index in groups.items():
+		if len(index)<2: continue
+		fnums = [extract_filestring(str(targets['FILES'][i]),'index') for i in index]
+		group = dict(zip(['NAME','MODE','SLIT','FIX-MOVE'],key))
+		group['INDEX'] = index
+		group['SETS'] = ['{}-{}'.format(f[0],f[-1]) for f in fnums]
+		group['FILES'] = sorted(set([n for f in fnums for n in f]))
+		group['SUFFIX'] = '{}-{}'.format(group['FILES'][0],group['FILES'][-1])
+		if group['SUFFIX'] in group['SETS']:
+			logger.warning(' Combined file for {} would have the same name as set {}; not combined'.format(group['NAME'],group['SUFFIX']))
+			continue
+		output.append(group)
+	return output
+
+
+def combineSets(group,parameters):
+	'''
+	Purpose
+	-------
+	Combines the individual calibrated spectra of all sets of a source, after the telluric and flux correction, and merges
+	the orders if there is more than one. The files are named like those of one set, with the first and last file 
+	number of all sets, e.g. calspec42-95.fits, merged-orders42-95.fits, and a copy with the source name.
+
+	Parameters
+	----------
+	group : dict
+		one of the outputs of combinedSets()
+
+	parameters : dict
+		output of readDriver()
+
+	Outputs
+	-------
+	None
+	'''
+	proc = parameters['PROC_FOLDER']
+	indexinfo = {'nint': setup.state['nint'], 'prefix': parameters['CALIBRATED_FILE_PREFIX'], 'suffix': '', 'extension': '.fits'}
+	files = [f for f in make_full_path(proc,group['FILES'],indexinfo=indexinfo,exist=False) if os.path.exists(f)]
+	present = [i for i in group['INDEX'] if len([f for f in make_full_path(proc,extract_filestring(str(parameters['TARGETS']['FILES'][i]),'index'),indexinfo=indexinfo,exist=False) if f in files])>0]
+	if len(present)<len(group['INDEX']):
+		logger.warning(' Individual calibrated spectra found for {} of {} sets of {}; not combined'.format(len(present),len(group['INDEX']),group['NAME']))
+		return
+	remake = lambda out,inp: parameters['OVERWRITE']==True or os.path.exists(out)==False or os.path.getmtime(out)<max([os.path.getmtime(f) for f in inp])
+
+# combine
+	calname = '{}{}'.format(parameters['CALIBRATED_FILE_PREFIX'],group['SUFFIX'])
+	calfile = os.path.join(proc,calname+'.fits')
+	orders = [read_spectra_fits(f)[1]['orders'] for f in files]
+	common = sorted(set(orders[0]).intersection(*orders))
+	if remake(calfile,files)==True:
+		if len(common)==0:
+			logger.warning(' The sets of {} have no order in common; not combined'.format(group['NAME']))
+			return
+# scale using the order chosen for the first set, or the middle one of those in all files
+		scale = pd.to_numeric(parameters['TARGETS']['SCALE_ORDER'][group['INDEX'][0]],errors='coerce') if 'SCALE_ORDER' in list(parameters['TARGETS'].keys()) else None
+		scale = int(scale) if scale in common else int(common[len(common)//2])
+		if parameters['VERBOSE']==True: logger.info(' Combining {} calibrated spectra from {} sets of {}'.format(len(files),len(group['INDEX']),group['NAME']))
+		ps.combine.combine(', '.join([os.path.basename(f) for f in files]),calname,scale_spectra=True,scale_order=scale,qa_write=True,verbose=parameters['VERBOSE'])
+	elif parameters['VERBOSE']==True: logger.info(' {}.fits already created, skipping (use --overwrite option to remake)'.format(calname))
+	products = [(calfile,'')]
+
+# merge orders
+	if max([len(o) for o in orders])>1:
+		mername = '{}{}'.format(parameters['MERGED-ORDERS_FILE_PREFIX'],group['SUFFIX'])
+		merfile = os.path.join(proc,mername+'.fits')
+		if remake(merfile,[calfile])==True: ps.merge.merge(calname+'.fits',mername,qa_show=False,qa_write=True,verbose=parameters['VERBOSE'])
+		products.append((merfile,'-'+parameters['MERGED-ORDERS_FILE_SUFFIX']))
+
+# copies with the source name
+	name = group['NAME']
+	for k in [' ','_','/']: name=name.replace(k,'-')
+	for k in [',',':',';','.','#']: name=name.replace(k,'')
+	for infile,suffix in products:
+		outname = '{}-{}_{}_{}_{}_{}{}'.format(parameters['INSTRUMENT'],group['MODE'].lower(),name,formatDate(parameters['UT_DATE']),parameters['PROGRAM'],group['SUFFIX'],suffix)
+		outfile = os.path.join(proc,outname+'.fits')
+		if remake(outfile,[infile])==False: continue
+		shutil.copyfile(infile,outfile)
+		sp,_ = read_spectra_fits(outfile)
+		np.savetxt(outfile.replace('.fits','.csv'),sp[0][:3].transpose(),header='wave,flux,unc',delimiter=',')
+		plot_spectra(infile,ytype='flux and uncertainty',title=outname,output_fullpath=os.path.join(parameters['QA_FOLDER'],outname+parameters['PLOT_TYPE']))
+		if parameters['VERBOSE']==True: logger.info(' Wrote combined spectrum {}.fits'.format(outname))
+	return
 
 
 #############################
@@ -3401,6 +3518,10 @@ def batchReduce(
 									if parameters['VERBOSE']==True: logger.info(' Individual calibrated file {} does not exist, skipping renaming'.format(os.path.basename(infile)))
 						elif spar['MODE'] not in ['Prism','LowRes15']: logger.warning(' Could not find individual merged file {}, skipping renaming'.format(infile))
 
+
+# combine the sets of sources that are split in the driver
+	if parameters['RENAME']==True and 'TARGETS' in list(parameters.keys()):
+		for group in combinedSets(parameters): combineSets(group,parameters)
 
 # make post-cal qa page
 	if parameters['QA_CONTINUOUS']==True: 

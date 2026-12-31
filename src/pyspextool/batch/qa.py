@@ -134,10 +134,11 @@ def viewerHlines(wmin,wmax):
 	return lines
 
 
-def makeViewer(fitsfile,label,fset,fnum,driver,qa_parameters,image_folder,spectra_folder,image):
+def makeViewer(fitsfile,label,fset,fnum,driver,qa_parameters,image_folder,spectra_folder,image,exposures=None):
 	'''
 	Writes the data file for one source and returns the html that displays it.
 	Reads from the proc folder when possible so that the plot always shows the latest reduction.
+	For a source combined from several sets, exposures gives the files of each set to show instead of the single images.
 	'''
 	sfold = os.path.join(qa_parameters['QA_FOLDER'],spectra_folder)
 	latest = lambda f: os.path.join(qa_parameters['PROC_FOLDER'],f) if os.path.exists(os.path.join(qa_parameters['PROC_FOLDER'],f)) else os.path.join(sfold,f)
@@ -152,7 +153,7 @@ def makeViewer(fitsfile,label,fset,fnum,driver,qa_parameters,image_folder,spectr
 # individual exposures
 	if label not in ['combined spectrum','single spectrum']:
 		indexinfo = {'nint': setup.state['nint'], 'prefix': driver['MERGED-ORDERS_FILE_PREFIX'] if merged==True else driver['CALIBRATED_FILE_PREFIX'],'suffix': '', 'extension': '.fits'}
-		for f in make_full_path('',fnum,indexinfo=indexinfo,exist=False):
+		for f in make_full_path('',fnum,indexinfo=indexinfo,exist=False) if exposures is None else exposures:
 			f = latest(os.path.basename(f))
 			if os.path.exists(f)==True: series.extend(viewerSeries(f,'exposure',scale=scale)[0])
 
@@ -164,7 +165,7 @@ def makeViewer(fitsfile,label,fset,fnum,driver,qa_parameters,image_folder,spectr
 	if scale!=1: units = '10{} {}'.format(exponent,units)
 	ylabel = 'Reflectance' if str(info['lyunits']).strip()=='' else 'Flux'
 	if units.strip()!='': ylabel+=' ({})'.format(units.strip())
-	data = {'title': key, 'scale': scale, 'ylabel': ylabel, 'series': series,
+	data = {'exposures': 'Individual exposures' if exposures is None else 'Individual sets', 'title': key, 'scale': scale, 'ylabel': ylabel, 'series': series,
 		'hlines': viewerHlines(min([s['x'][0] for s in series]),max([s['x'][-1] for s in series]))}
 	with open(os.path.join(sfold,key+'.js'),'w') as f:
 		f.write('window.QA_SPECTRA = window.QA_SPECTRA || {{}};\nwindow.QA_SPECTRA[{}] = {};\n'.format(json.dumps(key),json.dumps(data,separators=(',',':'))))
@@ -173,6 +174,33 @@ def makeViewer(fitsfile,label,fset,fnum,driver,qa_parameters,image_folder,spectr
 	for x in ['.fits','.csv']:
 		if os.path.exists(os.path.join(sfold,key+x))==True: links+=' [<a href="{}" download="{}">{}</a>]'.format(os.path.join(spectra_folder,key+x),key+x,key+x)
 	return '<div class="specview" data-key="{}" data-src="{}">\n <img src="{}" width={}>\n</div>\n<p>{}: {}</p>\n'.format(key,os.path.join(spectra_folder,key+'.js'),os.path.join(image_folder,image),qa_parameters['IMAGE_WIDTH'],label,links)
+
+
+def combinedSource(group,driver,obslog,qa_parameters,image_folder,spectra_folder):
+	'''
+	Returns the html for a source that is combined from several sets in the driver (see batch.combinedSets), or an empty 
+	string if the combined spectrum has not been made.
+	'''
+	base = '{}-{}_*_{}'.format(driver['INSTRUMENT'],group['MODE'].lower(),group['SUFFIX'])
+	files,label,prefix = [],'',''
+	for suffix,label,prefix in [('-'+driver['MERGED-ORDERS_FILE_SUFFIX'],'final merged spectrum',driver['MERGED-ORDERS_FILE_PREFIX']),('','final spectrum',driver['CALIBRATED_FILE_PREFIX'])]:
+		files = glob.glob(os.path.join(qa_parameters['PROC_FOLDER'],base+suffix+'.fits'))
+		if len(files)>0: break
+	if len(files)==0: return ''
+	fitsfile = os.path.join(qa_parameters['QA_FOLDER'],spectra_folder,os.path.basename(files[0]))
+	image = os.path.basename(files[0]).replace('.fits',qa_parameters['PLOT_TYPE'])
+	ptxt = '<p><img src="{}" width={}></p>\n'.format(os.path.join(image_folder,image),qa_parameters['IMAGE_WIDTH'])
+	if qa_parameters['INTERACTIVE']==True:
+		try: ptxt = makeViewer(fitsfile,label,group['SUFFIX'],[],driver,qa_parameters,image_folder,spectra_folder,image,exposures=['{}{}.fits'.format(prefix,x) for x in group['SETS']])
+		except Exception as err: logger.warning(' Could not make interactive plot for {}, using image instead: {}'.format(image,err))
+	indexinfo = {'nint': setup.state['nint'], 'prefix': driver['TARGETS']['PREFIX'][group['INDEX'][0]],'suffix': '', 'extension': ''}
+	log = obslog[obslog['FILEPREFIX'].isin(make_full_path('',group['FILES'],indexinfo=indexinfo,exist=False))]
+	info = [('Source Name','{} ({})'.format(group['NAME'],group['FIX-MOVE'])),
+		('Sets combined','; '.join(['{} (standard {} {})'.format(x,driver['TARGETS']['STD_NAME'][i],driver['TARGETS']['STD_FILES'][i]) for x,i in zip(group['SETS'],group['INDEX'])]))]
+	if len(log)>0: info.extend([('Airmass','{:.2f} to {:.2f}'.format(np.nanmin(log['AIRMASS']),np.nanmax(log['AIRMASS']))),('Total Integration','{:.1f} sec'.format(totalIntegration(log)))])
+	info.extend([('Mode',group['MODE']),('Slit',group['SLIT'])])
+	text = '<!-- COMBINED SOURCE -->\n\n<h3>{} ({} mode), all sets combined</h3>\n\n{}\n<div class="info">\n<ul>\n'.format(group['NAME'],group['MODE'],ptxt)
+	return text+''.join([' <li><b>{}</b> {}\n'.format(k,v) for k,v in info])+'</ul>\n</div>\n<hr>\n'
 
 
 #############################
@@ -470,6 +498,7 @@ def makeQApage(
 # cycle through each of the science sets to fill in source information
 	if 'TARGETS' in list(driver.keys()) and 'STANDARDS' in list(driver.keys()):
 		source_insert = ''
+		combined = batch.combinedSets(driver)
 		for fcntr,fset in enumerate(driver['TARGETS']['FILES']):
 			fnum = extract_filestring(fset,'index')
 			snum = extract_filestring(driver['TARGETS']['STD_FILES'][fcntr],'index')
@@ -737,6 +766,10 @@ def makeQApage(
 			stxt = stxt.replace('[BEST_FILE]',ptxt)
 
 			source_insert+=stxt
+
+# after the last set of a source that is split in the driver, show all of its sets combined
+			for group in combined:
+				if group['INDEX'][-1]==fcntr: source_insert+=combinedSource(group,driver,obslog,qa_parameters,image_folder,spectra_folder)
 
 # nothing to do here!
 	else: logger.warning(' No sources listed in driver file - no output')
