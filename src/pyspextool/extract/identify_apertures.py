@@ -191,7 +191,7 @@ def identify_apertures(
 
     # Start by identifying the user-requested method
 
-    if parms["method_info"] == "psAminB":
+    if "psAminB" in (parms["method_info"], parms["method_info"][0]):
         # We need to get the S/N limit
 
         request = {"method": "psAminB", "value": None}

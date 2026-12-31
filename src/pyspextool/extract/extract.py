@@ -556,6 +556,7 @@ def extract(
         # Identify apertures
 
         output3 = identify_apertures(
+            method_info=parms['method_info'],
             verbose=parms['verbose'],
             qa_show=parms['qa_show'],
             qa_write=parms['qa_write'],
