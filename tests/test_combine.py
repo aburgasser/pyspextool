@@ -1,6 +1,42 @@
 import glob
 import os
+
+import numpy as np
+
 import pyspextool as ps
+from pyspextool.combine.load_spectra import align_spectra
+
+
+def _spectrum(waves, slope=2.0):
+    # one aperture; the flux is a straight line, which interpolation keeps
+    return np.array([[w, slope*w, np.full(w.size, 0.1), np.zeros(w.size)]
+                     for w in waves])
+
+
+def test_align_spectra():
+    grid = np.linspace(1.0, 2.0, 101)
+
+    # matching files are returned as they are
+    a, b = _spectrum([grid, grid+1]), _spectrum([grid, grid+1], slope=3.0)
+    out, orders = align_spectra([a, b], [np.array([3, 4])]*2, 1)
+    assert out[0] is a and out[1] is b
+    assert list(orders) == [3, 4]
+
+    # shifted by half a pixel, one order more, and more pixels
+    longer = np.linspace(1.005, 2.105, 111)
+    c = _spectrum([longer, longer+1, longer+2])
+    c[0, 3, 10] = 1
+    out, orders = align_spectra([a, c], [np.array([3, 4]), np.array([3, 4, 5])], 1)
+    assert list(orders) == [3, 4, 5]
+    assert out[0].shape == out[1].shape == (3, 4, 111)
+    np.testing.assert_array_equal(out[0][:, 0], out[1][:, 0])
+    np.testing.assert_array_equal(out[0][:2, 1, :101], a[:, 1])
+    assert np.all(np.isnan(out[0][2, 1]))
+    assert np.isnan(out[1][0, 1, 0])  # starts at 1.005, so 1.0 is outside
+    np.testing.assert_allclose(out[1][0, 1, 1:101], 2*grid[1:])
+    np.testing.assert_allclose(out[1][0, 2, 1:101], 0.1)
+    np.testing.assert_allclose(out[1][2, 1], c[2, 1])
+    assert list(np.flatnonzero(out[1][0, 3])) == [10, 11]
 
 
 def test_combine():

@@ -12,8 +12,110 @@ from pyspextool.combine.qaplots import plot_allorders
 from pyspextool.io.files import files_to_fullpath
 from pyspextool.io.read import read_spectra_fits
 from pyspextool.io.fitsheader import get_headerinfo
+from pyspextool.pyspextoolerror import pySpextoolError
 
 logger = logging.getLogger("pyspextool")
+
+
+def align_spectra(spectra:list, orders:list, napertures:int):
+
+    """
+    To put the spectra from several files on the same orders and wavelengths.
+
+    Files reduced with different flats and arcs have slightly different
+    wavelengths, and may have different orders.  Each order uses the 
+    wavelengths of the first file that includes it.  Spectra with other 
+    wavelengths are linearly interpolated onto them.  Orders missing from a
+    file are NaN.  Files that already match are not changed.
+
+    Parameters
+    ----------
+    spectra : list
+        An (nfiles,) list of (norders*napertures, 4, npixels) arrays.
+
+    orders : list
+        An (nfiles,) list of arrays giving the order numbers in each file.
+
+    napertures : int
+        The number of apertures, which is the same in all files.
+
+    Returns
+    -------
+    list, ndarray
+        The aligned spectra, and the orders in them.
+
+    """
+
+    same = [np.array_equal(orders[0], o) and
+            np.array_equal(spectra[0][:,0,:], s[:,0,:], equal_nan=True)
+            for s, o in zip(spectra, orders)]
+
+    if all(same):
+
+        return spectra, orders[0]
+
+    logger.info(' Interpolating the spectra onto the same wavelengths.')
+
+    all_orders = np.unique(np.concatenate(orders))
+    npixels = max([np.shape(s)[2] for s in spectra])
+    shape = (len(all_orders)*napertures, 4, npixels)
+
+    # Get the wavelengths to use for each order
+
+    waves = np.full((shape[0], npixels), np.nan)
+    for i, order in enumerate(all_orders):
+
+        first = [order in o for o in orders].index(True)
+        j = list(orders[first]).index(order)
+        wave = spectra[first][j*napertures:(j+1)*napertures,0,:]
+        waves[i*napertures:(i+1)*napertures,:np.shape(wave)[1]] = wave
+
+    # Now loop over each file
+
+    aligned = []
+    for spectrum, file_orders in zip(spectra, orders):
+
+        result = np.full(shape, np.nan)
+        result[:,0,:] = waves
+        result[:,3,:] = 0
+
+        for i, order in enumerate(all_orders):
+
+            if order not in file_orders:
+
+                continue
+
+            j = list(file_orders).index(order)
+            for k in range(napertures):
+
+                new = result[i*napertures+k]
+                wave, flux, unc, mask = spectrum[j*napertures+k]
+                n = np.size(wave)
+
+                if np.array_equal(new[0,:n], wave, equal_nan=True):
+
+                    new[1:,:n] = [flux, unc, np.nan_to_num(mask)]
+                    continue
+
+                # The uncertainties are interpolated, not propagated, as
+                # neighboring interpolated pixels are not independent.  Any
+                # flag set in either neighboring pixel is kept.
+
+                z = np.isfinite(wave)
+                zz = np.isfinite(new[0])
+                for l, values in [(1, flux), (2, unc)]:
+
+                    new[l,zz] = np.interp(new[0,zz], wave[z], values[z],
+                                          left=np.nan, right=np.nan)
+
+                idx = np.clip(np.searchsorted(wave[z], new[0,zz]), 1,
+                              np.sum(z)-1)
+                bits = np.nan_to_num(mask[z]).astype(int)
+                new[3,zz] = np.bitwise_or(bits[idx-1], bits[idx])
+
+        aligned.append(result)
+
+    return aligned, all_orders
 
 
 def load_spectra(
@@ -160,10 +262,48 @@ def load_spectra(
     first_spectra, info = read_spectra_fits(
         config.state['inputfiles_fullpaths'][0])
 
-    config.state['npixels'] = np.size(first_spectra[0,0,:])
+    #
+    # Read all of the files and put them on the same orders and wavelengths
+    #
+
+    all_spectra = []
+    all_orders = []
+    headers = []
+
+    ignore_keywords  = setup.state['combine_ignore_keywords']
+
+    for file in config.state['inputfiles_fullpaths']:
+
+        hdul = fits.open(file)
+        hdul[0].verify('silentfix')
+        # this was needed to correct hdr problems
+        all_spectra.append(hdul[0].data)
+        header = hdul[0].header
+        hdul.close()
+
+        file_info = read_spectra_fits(file)[1]
+        all_orders.append(file_info['orders'])
+
+        if file_info['napertures'] != info['napertures']:
+
+            message = ('The number of apertures in '+os.path.basename(file)+
+                       ' differs from the other files.')
+            raise pySpextoolError(message)
+
+        # Grab header keywords and store
+
+        headers.append(get_headerinfo(header,ignore_keywords=ignore_keywords))
+
+    all_spectra, orders = align_spectra(
+        all_spectra,
+        all_orders,
+        info['napertures']
+    )
+
+    config.state['npixels'] = np.shape(all_spectra[0])[2]
     config.state['module'] = info['module']    
-    config.state['orders'] = info['orders']
-    config.state['norders'] = len(info['orders'])
+    config.state['orders'] = orders
+    config.state['norders'] = len(orders)
     config.state['napertures'] = info['napertures']
     config.state['xlabel'] = info['lxlabel']
     config.state['ylabel'] = info['lylabel']    
@@ -224,29 +364,13 @@ def load_spectra(
     # Now start the loop over each file
     #
 
-    headers = []
-
-    ignore_keywords  = setup.state['combine_ignore_keywords']
-
     for i in range(config.state['nfiles']):
+
+        spectra = all_spectra[i]
 
         for j in range(config.state['norders']):
 
             for k in range(config.state['napertures']):
-
-                # read the file
-
-                hdul = fits.open(config.state['inputfiles_fullpaths'][i])
-                hdul[0].verify('silentfix')
-                # this was needed to correct hdr problems
-                spectra = hdul[0].data
-                header = hdul[0].header
-                hdul.close()
-
-                # Grab header keywords and store
-
-                info = get_headerinfo(header,ignore_keywords=ignore_keywords)
-                headers.append(info)
 
                 # store the data
 
