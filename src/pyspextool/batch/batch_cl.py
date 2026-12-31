@@ -308,30 +308,23 @@ class runBatch():
 # add in additional keywords for specific reduction steps:
 			par['PAUSE'] = False
 			if args['no_pause']==False: par['PAUSE'] = True
+# each --no option turns off only its own step, so they can be combined
 			if args['no_cals']==True: 
 				par['CALIBRATIONS']=False
-				for x in ['PROFILE-CHECK','EXTRACT','COMBINE','FLUXTELL','MERGE','RENAME']: par[x] = True
 			if args['no_extract']==True: 
 				par['EXTRACT']=False
-				for x in ['CALIBRATIONS','PROFILE-CHECK','COMBINE','FLUXTELL','MERGE','RENAME']: par[x] = True
 			if args['no_profile']==True: 
 				par['PROFILE-CHECK']=False
-				for x in ['CALIBRATIONS','EXTRACT','COMBINE','FLUXTELL','MERGE','RENAME']: par[x] = True
 			if args['no_combine']==True: 
 				par['COMBINE']=False
-				for x in ['CALIBRATIONS','PROFILE-CHECK','EXTRACT','FLUXTELL','MERGE','RENAME']: par[x] = True
 			if args['no_fluxtell']==True: 
 				par['FLUXTELL']=False
-				for x in ['CALIBRATIONS','PROFILE-CHECK','EXTRACT','COMBINE','MERGE','RENAME']: par[x] = True
 			if args['no_calibrate']==True: 
 				par['FLUXTELL']=False
-				for x in ['CALIBRATIONS','PROFILE-CHECK','EXTRACT','COMBINE','MERGE','RENAME']: par[x] = True
 			if args['no_stitch']==True or args['no_merge']==True: 
 				par['MERGE']=False
-				for x in ['CALIBRATIONS','PROFILE-CHECK','EXTRACT','COMBINE','FLUXTELL','RENAME']: par[x] = True
 			if args['no_rename']==True: 
 				par['RENAME']=False
-				for x in ['CALIBRATIONS','PROFILE-CHECK','EXTRACT','COMBINE','FLUXTELL','MERGE']: par[x] = True
 			if args['only_cals']==True: 
 				par['CALIBRATIONS']=True
 				for x in ['PROFILE-CHECK','EXTRACT','COMBINE','FLUXTELL','MERGE','RENAME']: par[x] = False
