@@ -99,6 +99,9 @@ MATCH_STATS = {
 	'MJD': {'scale': 1/12, 'limit': 1/6.},
 	'SEPARATION': {'scale': 10, 'limit': 25.}
 }
+# largest airmass difference between a source and the calibrations closest in file number
+CALIBRATION_AIRMASS_LIMIT = 0.5
+
 # common moving targts (upper case only)
 COMMON_MOVING_TARGETS = ['MERCURY','VENUS','JUPITER','SATURN','URANUS','NEPTUNE','PLUTO','EUROPA','CALLISTO','GANYMEDE','IO','TITAN','TRITON','CERES','PALLAS']
 
@@ -840,6 +843,56 @@ def organizeIRSA(folder,expand=IRSA_FOLDER,outfolder='',verbose=ERROR_CHECKING,m
 		if verbose==True: logger.info(' Organization complete; data and reduction folders can be found in {}\n\n'.format(output_folder))
 	return
 
+
+
+
+##################################
+####### CALIBRATION MATCHING #####
+##################################
+
+
+def matchCalibrations(dpcals,dpsrc):
+	'''
+	Purpose
+	-------
+	Chooses the calibration set for a source. This is the set with the closest file number, unless its airmass 
+	differs from the source by more than CALIBRATION_AIRMASS_LIMIT. The slit image moves on the 
+	detector as the telescope moves, so in that case the set closest in airmass and time is used instead.
+
+	Parameters
+	----------
+	dpcals : pandas DataFrame
+		log entries for the calibrations in the same mode as the source
+
+	dpsrc : pandas DataFrame
+		log entries for the source
+
+	Outputs
+	-------
+	string giving the first and last file number of the calibration set
+	'''
+	cnum = np.array(dpcals['FILE_NUMBER'])
+	cnum1 = cnum[np.where(np.abs(cnum-np.roll(cnum,1))>1)]
+	cnum2 = cnum[np.where(np.abs(cnum-np.roll(cnum,-1))>1)]
+	csets = ['{:.0f}-{:.0f}'.format(a,b) for a,b in zip(cnum1,cnum2)]
+	ical = np.argmin(np.abs(cnum1-np.median(dpsrc['FILE_NUMBER'])))
+
+# differences in airmass and time; without these keep the closest file number
+	delta = {}
+	for k in ['AIRMASS','MJD']:
+		if k not in list(dpcals.columns) or k not in list(dpsrc.columns): return csets[ical]
+		cval = np.array(pd.to_numeric(dpcals[k],errors='coerce'))
+		sval = np.array(pd.to_numeric(dpsrc[k],errors='coerce'))
+		if np.all(np.isfinite(cval))==False or np.all(np.isfinite(sval))==False: return csets[ical]
+		cset = np.array([np.median(cval[(cnum>=a)&(cnum<=b)]) for a,b in zip(cnum1,cnum2)])
+		delta[k] = np.abs(cset-np.median(sval))
+	if delta['AIRMASS'][ical]<=CALIBRATION_AIRMASS_LIMIT: return csets[ical]
+
+	inew = np.argmin(delta['AIRMASS']/MATCH_STATS['AIRMASS']['scale']+delta['MJD']/MATCH_STATS['MJD']['scale'])
+	name = '{} ({:.0f}-{:.0f})'.format(dpsrc['NAME'].iloc[0],np.min(dpsrc['FILE_NUMBER']),np.max(dpsrc['FILE_NUMBER']))
+	if inew!=ical: logger.warning(' Calibration set {} is closest to {} but its airmass differs by {:.2f}; using {} instead'.format(csets[ical],name,delta['AIRMASS'][ical],csets[inew]))
+	if delta['AIRMASS'][inew]>CALIBRATION_AIRMASS_LIMIT: logger.warning(' Calibration set {} for {} has an airmass difference {:.2f} greater than {:.2f}'.format(csets[inew],name,delta['AIRMASS'][inew],CALIBRATION_AIRMASS_LIMIT))
+	return csets[inew]
 
 
 
@@ -1984,11 +2037,7 @@ def writeDriver(dp,driver_file='driver.txt',data_folder='',options={},create_fol
 				cs = cal_sets.split(',')[0]
 			else:
 				dpcals.reset_index(inplace=True)
-				cnum = np.array(dpcals['FILE_NUMBER'])
-				cnum1 = cnum[np.where(np.abs(cnum-np.roll(cnum,1))>1)]
-				cnum2 = cnum[np.where(np.abs(cnum-np.roll(cnum,-1))>1)]
-				ical = np.argmin(np.abs(cnum1-np.median(dpstd['FILE_NUMBER'])))
-				cs = '{:.0f}-{:.0f}'.format(cnum1[ical],cnum2[ical])
+				cs = matchCalibrations(dpcals,dpstd)
 			obsd['FLAT_FILE'][-1] = 'flat{}.fits'.format(cs)
 			obsd['WAVECAL_FILE'][-1] = 'wavecal{}.fits'.format(cs)
 # data for standard matching
@@ -2079,11 +2128,7 @@ def writeDriver(dp,driver_file='driver.txt',data_folder='',options={},create_fol
 					if verbose==True: logger.warning(' No calibration files associated with mode {}'.format(dpsrc['MODE'].iloc[0]))
 					cs = cal_sets.split(',')[0]
 				else:
-					cnum = np.array(dpcals['FILE_NUMBER'])
-					cnum1 = cnum[np.where(np.abs(cnum-np.roll(cnum,1))>1)]
-					cnum2 = cnum[np.where(np.abs(cnum-np.roll(cnum,-1))>1)]
-					ical = np.argmin(np.abs(cnum1-np.median(dpsrc['FILE_NUMBER'])))
-					cs = '{:.0f}-{:.0f}'.format(cnum1[ical],cnum2[ical])
+					cs = matchCalibrations(dpcals,dpsrc)
 				obsd['FLAT_FILE'].append('flat{}.fits'.format(cs))
 				obsd['WAVECAL_FILE'].append('wavecal{}.fits'.format(cs))
 
