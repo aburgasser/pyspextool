@@ -337,8 +337,9 @@ def makeQApage(
 		for x in [driver['INSTRUMENT'],driver['MERGED-ORDERS_FILE_PREFIX'],driver['CALIBRATED_FILE_PREFIX']]:
 			spfiles = glob.glob(os.path.join(qa_parameters['PROC_FOLDER'],'{}*{}'.format(x,ftype)))		
 			for im in spfiles:
-				if os.path.exists(im.replace(qa_parameters['PROC_FOLDER'],os.path.join(qa_parameters['QA_FOLDER'],spectra_folder,'')))==False or overwrite==True:
-					shutil.copy2(im,im.replace(qa_parameters['PROC_FOLDER'],os.path.join(qa_parameters['QA_FOLDER'],spectra_folder,'')))
+				qafile = im.replace(qa_parameters['PROC_FOLDER'],os.path.join(qa_parameters['QA_FOLDER'],spectra_folder,''))
+				if os.path.exists(qafile)==False or overwrite==True or os.path.getmtime(im)>os.path.getmtime(qafile):
+					shutil.copy2(im,qafile)
 
 		# spfiles = glob.glob(os.path.join(qa_parameters['PROC_FOLDER'],'{}*{}'.format(driver['MERGED-ORDERS_FILE_PREFIX'],ftype)))
 		# for im in spfiles:
