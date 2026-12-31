@@ -2412,8 +2412,9 @@ def locate_orders(
         #
 
         xs = np.arange(search_ranges[i, 0], search_ranges[i, 1] + 1)
+        bot = poly_1d(xs, edgecoeffs[i, 0, :])
         top = poly_1d(xs, edgecoeffs[i, 1, :])
-        z = top <= nrows - 1
+        z = (bot >= 0) & (top <= nrows - 1)
         xranges[i, :] = [np.min(xs[z]), np.max(xs[z])]
 
     # Make the plotinfo dictionary

@@ -151,6 +151,7 @@ BATCH_PARAMETERS = {
 	'INSTRUMENT': 'spex',
 	'DATA_FOLDER': '',
 	'REPAIRED_FILES': 'None',
+	'SUBTRACTED_ARCS': 'None',
 	'CALS_FOLDER': '',
 	'PROC_FOLDER': '',
 	'QA_FOLDER': '',
@@ -914,6 +915,10 @@ def repairData(folder,outfolder=''):
 	-------
 	folder to use for the reduction (the original folder if nothing was repaired), and the numbers of the repaired
 	files as a string, e.g. '139-154' (empty if nothing was repaired)
+
+	Arc lamp frames taken as an on/off pair (arc_on0037, arc_off0038) are also subtracted here, to remove the thermal
+	background in LXD. The result is saved in the second data folder as an arc frame (arc0037), and the third output 
+	gives the numbers of these frames.
 	'''
 	if outfolder=='': outfolder = folder.rstrip('/'+os.sep)+DEAD_COLUMN_FOLDER_SUFFIX
 	files = sorted(glob.glob(os.path.join(folder,'*.fits')))
@@ -940,7 +945,35 @@ def repairData(folder,outfolder=''):
 			if os.path.lexists(outfile): os.remove(outfile) # never write through a link to the original
 			hdu.writeto(outfile,output_verify='silentfix')
 			repaired.append(os.path.basename(file))
-	if len(repaired)==0: return folder,''
+
+# subtract arc on/off pairs, using the repaired copies if there are any
+	arcs = []
+	for file in files:
+		match = re.match(r'arc_on(\d+)\.[ab]\.fits$',os.path.basename(file))
+		if match==None: continue
+		num = match.group(1)
+		off = [f for f in files if re.match(r'arc_off{}\.[ab]\.fits$'.format(str(int(num)+1).zfill(len(num))),os.path.basename(f))]
+		if len(off)==0:
+			logger.warning(' No arc_off file found for {}; not subtracted'.format(os.path.basename(file)))
+			continue
+		pair = [os.path.join(outfolder,os.path.basename(f)) if os.path.basename(f) in repaired else f for f in [file,off[0]]]
+		with fits.open(pair[0],ignore_missing_end=True) as hdu, fits.open(pair[1],ignore_missing_end=True) as hduoff:
+			for h in [hdu,hduoff]: h[0].verify('silentfix')
+			keys = ['GRAT','SLIT','ITIME','DIVISOR']
+			if hdu[0].data.shape!=hduoff[0].data.shape or [hdu[0].header.get(k) for k in keys]!=[hduoff[0].header.get(k) for k in keys]:
+				logger.warning(' {} and {} have different settings; not subtracted'.format(os.path.basename(file),os.path.basename(off[0])))
+				continue
+			hdu[0].data = hdu[0].data-hduoff[0].data
+			hdu[0].header['ARCDIFF'] = (True,'Arc lamp on minus arc lamp off')
+			hdu[0].header['HISTORY'] = 'pyspextool batch: {} minus {}'.format(os.path.basename(file),os.path.basename(off[0]))
+			os.makedirs(outfolder,exist_ok=True)
+			outfile = os.path.join(outfolder,'arc{}.a.fits'.format(num))
+			if os.path.lexists(outfile): os.remove(outfile) # never write through a link to the original
+			hdu.writeto(outfile,output_verify='silentfix')
+			arcs.append(int(num))
+	arcs = numberList(sorted(arcs)) if len(arcs)>0 else ''
+	if arcs!='': logger.info(' Subtracted arc on/off pairs {} are in {}'.format(arcs,outfolder))
+	if len(repaired)==0 and arcs=='': return folder,'',''
 
 # link to the other files, or copy if links are not possible
 	for file in files:
@@ -948,9 +981,10 @@ def repairData(folder,outfolder=''):
 		if os.path.basename(file) in repaired or os.path.lexists(outfile): continue
 		try: os.symlink(os.path.relpath(file,outfolder),outfile)
 		except OSError: shutil.copy2(file,outfile)
+	if len(repaired)==0: return outfolder,'',arcs
 	numbers = numberList(sorted(set([int(re.search(r'(\d{1,4})(\.[ab])?\.fits$',f).group(1)) for f in repaired])))
 	logger.warning(' Dead detector columns in raw files {}; repaired copies are in {}'.format(numbers,outfolder))
-	return outfolder,numbers
+	return outfolder,numbers,arcs
 
 
 def matchCalibrations(dpcals,dpsrc):
@@ -1979,6 +2013,12 @@ def writeDriver(dp,driver_file='driver.txt',data_folder='',options={},create_fol
 #			print(x,dpc[x.replace('SIMBAD','LIT')])
 
 
+# movie files are data cubes and cannot be reduced
+	movie = np.array(['.movie.' in str(x) for x in dpc['FILE']])
+	if np.sum(movie)>0:
+		logger.warning(' Skipping {:.0f} movie files'.format(np.sum(movie)))
+		dpc = dpc[~movie].reset_index(drop=True)
+
 # some file name work
 	dpc['PREFIX'] = [x.replace('.a.fits','').replace('.b.fits','') for x in dpc['FILE']]
 	# n=4
@@ -1993,7 +2033,7 @@ def writeDriver(dp,driver_file='driver.txt',data_folder='',options={},create_fol
 	else: logger.warning(' Found no flat field frames')
 	dps = dpc[dpc['NAME']==ARC_NAME]
 	dps.reset_index(inplace=True)
-	if len(dps)>0: driver_param['ARC_FILE_PREFIX'] = dps['PREFIX'].iloc[0]
+	if len(dps)>0: driver_param['ARC_FILE_PREFIX'] = re.sub(r'^arc_(on|off)$','arc',dps['PREFIX'].iloc[0])
 	else: logger.info(' Found no arc frames')
 	dps = dpc[dpc['NAME']!=FLAT_NAME]
 	dps = dps[dps['NAME']!=ARC_NAME]
@@ -2021,6 +2061,9 @@ def writeDriver(dp,driver_file='driver.txt',data_folder='',options={},create_fol
 	if str(driver_param['REPAIRED_FILES']) not in ['','None']:
 		f.write('# Dead detector columns were repaired in copies of these raw files; the originals are not changed\n')
 		f.write('REPAIRED_FILES = {}\n'.format(driver_param['REPAIRED_FILES']))
+	if str(driver_param['SUBTRACTED_ARCS']) not in ['','None']:
+		f.write('# These arc frames were made by subtracting the arc_off file from the arc_on file\n')
+		f.write('SUBTRACTED_ARCS = {}\n'.format(driver_param['SUBTRACTED_ARCS']))
 	for x in ['SCIENCE_FILE_PREFIX','SPECTRA_FILE_PREFIX','COMBINED_SPECTRA_FILE_PREFIX','TELLURIC_FILE_PREFIX','CALIBRATED_FILE_PREFIX','MERGED-ORDERS_FILE_PREFIX']:
 		f.write('{} = {}\n'.format(x,str(driver_param[x])))
 
@@ -2522,6 +2565,9 @@ def batchReduce(
 			temp_files = list(filter(lambda x: os.path.exists(x),temp_files))
 			input_files = list(filter(lambda x: parameters['ARC_FILE_PREFIX'] in x,temp_files))
 			if len(input_files)==0: raise pySpextoolError('Cannot find any of the arc files {}'.format(temp_files))
+# if there are arc frames with the background subtracted, use only these
+			diff_files = [f for f in input_files if fits.getheader(f,ignore_missing_end=True).get('ARCDIFF',False)==True]
+			if len(diff_files)>0: input_files = diff_files
 			fnum = [int(os.path.basename(f).replace(parameters['ARC_FILE_PREFIX'],'').replace('.a.fits','').replace('.b.fits','')) for f in input_files]
 			fstr = '{}'.format(numberList(fnum))
 
@@ -2906,8 +2952,11 @@ def batchReduce(
 
 # Calibrate all individual files
 					if spar['INDIVIDUAL']==True and spar['IMCOMBINE']==False and os.path.exists(os.path.join(parameters['PROC_FOLDER'],'{}.fits'.format(tellfile))):
+# only include files that were extracted; with one aperture there is one spectrum for each pair
+						indexinfo = {'nint': setup.state['nint'], 'prefix': parameters['SPECTRA_FILE_PREFIX'], 'suffix': '', 'extension': '.fits'}
+						fnums = [n for n in extract_filestring(spar['FILES'],'index') if os.path.exists(make_full_path(parameters['PROC_FOLDER'], [n], indexinfo=indexinfo,exist=False)[0])]
 						ps.telluric.correct_spectra(
-							[parameters['SPECTRA_FILE_PREFIX'],spar['FILES']],
+							[parameters['SPECTRA_FILE_PREFIX'],','.join([str(int(n)) for n in fnums])],
 							'{}.fits'.format(tellfile),
 							parameters['CALIBRATED_FILE_PREFIX'],
 							qa_write=True,

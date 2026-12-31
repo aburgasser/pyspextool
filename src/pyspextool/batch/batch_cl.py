@@ -275,10 +275,11 @@ class runBatch():
 					dp = batch.processFolder(folders[0])
 					logger.info('\nWARNING: could not find log file {}, this may be a problem later'.format(log_file))
 # check for dead detector columns; if there are any, reduce repaired copies of these files
-				data_folder,repaired = folders[0],''
-				if args['no_repair']==False: data_folder,repaired = batch.repairData(folders[0])
+				data_folder,repaired,arcs = folders[0],'',''
+				if args['no_repair']==False: data_folder,repaired,arcs = batch.repairData(folders[0])
 				options = {'CALS_FOLDER':folders[1],'PROC_FOLDER':folders[2],'QA_FOLDER':folders[3]}
 				if repaired!='': options['REPAIRED_FILES'] = repaired
+				if arcs!='': options['SUBTRACTED_ARCS'] = arcs
 				batch.writeDriver(
 					dp,
 					driver_file,

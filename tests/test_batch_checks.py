@@ -35,9 +35,10 @@ def test_repair_data(tmp_path):
     write_raw(data / "spc0002.b.fits", make_raw(dead=True))
     original = (data / "spc0002.b.fits").read_bytes()
     for _ in range(2):  # a second run gives the same result
-        folder, numbers = batch.repairData(str(data) + "/")
+        folder, numbers, arcs = batch.repairData(str(data) + "/")
         assert folder == str(data) + "_repaired"
         assert numbers == "2"
+        assert arcs == ""
         assert (data / "spc0002.b.fits").read_bytes() == original
         assert sorted(os.listdir(folder)) == ["spc0001.a.fits", "spc0002.b.fits"]
         with fits.open(os.path.join(folder, "spc0002.b.fits")) as hdu:
@@ -52,7 +53,7 @@ def test_repair_data(tmp_path):
 
 def test_repair_data_without_dead_columns(tmp_path):
     write_raw(tmp_path / "spc0001.a.fits", make_raw())
-    assert batch.repairData(str(tmp_path)) == (str(tmp_path), "")
+    assert batch.repairData(str(tmp_path)) == (str(tmp_path), "", "")
     assert os.path.exists(str(tmp_path) + "_repaired") is False
 
 
@@ -74,3 +75,32 @@ def test_match_calibrations():
     # without airmass and time, falls back to the file number
     cols = ["NAME", "FILE_NUMBER"]
     assert batch.matchCalibrations(cals[["FILE_NUMBER"]], target[cols]) == "143-145"
+
+
+def test_subtract_arcs(tmp_path):
+    data = tmp_path / "data"
+    data.mkdir()
+    write_raw(data / "arc_on0037.a.fits", make_raw(level=700.0))
+    write_raw(data / "arc_off0038.b.fits", make_raw(level=200.0))
+    write_raw(data / "arc0022.a.fits", make_raw())
+    folder, numbers, arcs = batch.repairData(str(data))
+    assert (numbers, arcs) == ("", "37")
+    assert len(os.listdir(data)) == 3
+    with fits.open(os.path.join(folder, "arc0037.a.fits")) as hdu:
+        assert hdu[0].header["ARCDIFF"] is True
+        assert np.array_equal(np.unique(hdu[0].data), [0, 2000])
+    assert "ARCDIFF" not in fits.getheader(os.path.join(folder, "arc0022.a.fits"))
+
+
+def test_order_edges_off_detector():
+    # an order that runs off the bottom of the detector is cut where its lower edge leaves it
+    from pyspextool.extract.core import locate_orders
+    rows = np.arange(1024)[:, None]
+    center = 60 - 0.05 * np.arange(1024)[None, :]
+    image = np.where(np.abs(rows - center) < 40, 1000.0, 0.0)
+    coeffs, xranges = locate_orders(
+        image, np.array([[200, 50]]), np.array([[10, 1000]]), 5, np.array([70, 90]), 1, 3, 0.85, 5,
+        qa_show=False)
+    bottom = coeffs[0, 0, 0] + coeffs[0, 0, 1] * xranges[0]
+    assert np.all(bottom >= 0)
+    assert xranges[0][1] < 450
