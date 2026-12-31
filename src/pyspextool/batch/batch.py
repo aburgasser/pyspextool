@@ -2709,7 +2709,7 @@ def batchReduce(
 # standard information 
 				standard_data = {'id': spar['STD_NAME'], 'sptype': spar['STD_SPT'], 'bmag':np.nan, 'vmag':np.nan}
 				if spar['STD_FILES'] in parameters['STANDARDS']['FILES']:
-					for k in ['bmag','vmag']: standard_data[k] = parameters['STANDARDS'][k.upper()][parameters['STANDARDS']['FILES'].index(spar['STD_FILES'])]
+					for k in ['bmag','vmag']: standard_data[k] = pd.to_numeric(parameters['STANDARDS'][k.upper()][parameters['STANDARDS']['FILES'].index(spar['STD_FILES'])],errors='coerce')
 
 # check for existing file
 				tmp = re.split('[,-]',spar['FILES'])
