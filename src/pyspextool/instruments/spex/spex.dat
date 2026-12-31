@@ -10,7 +10,7 @@
  BADPIXMASK=SpeX_bdpxmk.fits
  SUFFIX=.[ab]
  READFITS=mc_readspexfits
- LINCORMAX=4000
+ LINCORMAX=4300
 #
 # Additional instrument FITS header keywords to grab.  Will already get
 # AIRMASS, HA, POSANGLE, RA, DEC, CO_ADDS, ITIME, TIME_OBS, DATE_OBS,
