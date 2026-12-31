@@ -472,15 +472,13 @@ def makeQApage(
 			stxt = stxt.replace('[STANDARD_SIMBAD_URL]',\
 				'[<a href="https://{}/simbad/sim-id?Ident={}&NbIdent=1&Radius=2&Radius.unit=arcmin&submit=submit+id" target="_blank">SIMBAD</a>]'.format(simbad_url,driver['TARGETS']['STD_NAME'][fcntr].replace('_','')))
 
-# bring in target information from log - match by filename
+# bring in target information from log - match by filename for this set only,
+# so that the same source observed in another mode is not included
 			indexinfo = {'nint': setup.state['nint'], 'prefix': driver['TARGETS']['PREFIX'][fcntr],'suffix': '', 'extension': ''}
-			filebase = make_full_path('', fnum, indexinfo=indexinfo,exist=False)[0]
-			sci_log = obslog[obslog['FILEPREFIX']==filebase]
+			filebases = make_full_path('', fnum, indexinfo=indexinfo,exist=False)
+			filebase = filebases[0]
+			sci_log = obslog[obslog['FILEPREFIX'].isin(filebases)]
 			tz = 0.
-			if len(sci_log)>0:
-				sci_log.reset_index(inplace=True)
-				logname = str(sci_log['NAME'].iloc[0])
-				sci_log = obslog[obslog['NAME']==logname]
 			if len(sci_log)>0:
 				sci_log.reset_index(inplace=True)
 				for x in ['AIRMASS','SLIT','MODE']:
@@ -514,7 +512,7 @@ def makeQApage(
 				else:
 					stxt = stxt.replace('[TARGET_SIMBAD_URL]','')
 					stxt = stxt.replace('[SBDB]','[<a href="https://ssd.jpl.nasa.gov/tools/sbdb_lookup.html#/?sstr={}" target="_blank">JPL SBDB</a>]'.format(driver['TARGETS']['NAME'][fcntr].replace(' ','')))
-# bring in standard information from log - match by name
+# bring in standard information from log - match by filename for this set only
 			# indexinfostd = {'nint': setup.state['nint'], 'prefix': driver['TARGETS']['PREFIX'][i],'suffix': '', 'extension': '.fits'}
 			# filebase = make_full_path('', extract_filestring(driver['TARGETS']['STD_FILES'][fcntr],'index'), indexinfo=indexinfo,exist=False)[0]
 			# sci_log = obslog[obslog['FILEPREFIX']==filebase]
@@ -523,7 +521,7 @@ def makeQApage(
 			# if len(sci_log)>0:
 			# 	sci_log.reset_index(inplace=True)
 			# 	logname = str(sci_log['NAME'].iloc[0])
-			sci_log = obslog[obslog['NAME']==str(driver['TARGETS']['STD_NAME'][fcntr])]
+			sci_log = obslog[obslog['FILEPREFIX'].isin(make_full_path('', snum, indexinfo=indexinfo,exist=False))]
 			if len(sci_log)>0:
 				sci_log.reset_index(inplace=True)
 				for x in ['AIRMASS','SLIT','MODE']:
