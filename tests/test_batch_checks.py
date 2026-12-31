@@ -114,6 +114,10 @@ def test_match_calibrations():
     # a small airmass difference does not change the closest set
     near = cals.assign(AIRMASS=[1.06] * 3 + [1.20] * 3)
     assert batch.matchCalibrations(near, target) == "143-145"
+    # the set used by the standard comes first, if its airmass is close enough
+    assert batch.matchCalibrations(near, target, prefer="129-131") == "129-131"
+    assert batch.matchCalibrations(cals, target, prefer="143-145") == "129-131"
+    assert batch.matchCalibrations(near, target, prefer="1-6") == "143-145"
     # without airmass and time, falls back to the file number
     cols = ["NAME", "FILE_NUMBER"]
     assert batch.matchCalibrations(cals[["FILE_NUMBER"]], target[cols]) == "143-145"

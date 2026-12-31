@@ -1105,13 +1105,16 @@ def ignoreIncompleteCalibrations(dp):
 	return ignored
 
 
-def matchCalibrations(dpcals,dpsrc):
+def matchCalibrations(dpcals,dpsrc,prefer=''):
 	'''
 	Purpose
 	-------
 	Chooses the calibration set for a source. This is the set with the closest file number, unless its airmass 
 	differs from the source by more than CALIBRATION_AIRMASS_LIMIT. The slit image moves on the 
 	detector as the telescope moves, so in that case the set closest in airmass and time is used instead.
+
+	For a target, the set used by its standard comes first. Different flats leave a pixel-to-pixel ripple when the target
+	is divided by the standard. It is not used if its airmass is outside of the limit and another set is closer.
 
 	Parameters
 	----------
@@ -1120,6 +1123,9 @@ def matchCalibrations(dpcals,dpsrc):
 
 	dpsrc : pandas DataFrame
 		log entries for the source
+
+	prefer : str, default=''
+		calibration set used by the standard, e.g. '129-131'
 
 	Outputs
 	-------
@@ -1130,6 +1136,7 @@ def matchCalibrations(dpcals,dpsrc):
 	cnum2 = cnum[np.where(np.abs(cnum-np.roll(cnum,-1))>1)]
 	csets = ['{:.0f}-{:.0f}'.format(a,b) for a,b in zip(cnum1,cnum2)]
 	ical = np.argmin(np.abs(cnum1-np.median(dpsrc['FILE_NUMBER'])))
+	if prefer in csets: ical = csets.index(prefer)
 
 # differences in airmass and time; without these keep the closest file number
 	delta = {}
@@ -1144,7 +1151,7 @@ def matchCalibrations(dpcals,dpsrc):
 
 	inew = np.argmin(delta['AIRMASS']/MATCH_STATS['AIRMASS']['scale']+delta['MJD']/MATCH_STATS['MJD']['scale'])
 	name = '{} ({:.0f}-{:.0f})'.format(dpsrc['NAME'].iloc[0],np.min(dpsrc['FILE_NUMBER']),np.max(dpsrc['FILE_NUMBER']))
-	if inew!=ical: logger.warning(' Calibration set {} is closest to {} but its airmass differs by {:.2f}; using {} instead'.format(csets[ical],name,delta['AIRMASS'][ical],csets[inew]))
+	if inew!=ical: logger.warning(' Calibration set {} is {} {} but its airmass differs by {:.2f}; using {} instead'.format(csets[ical],'used by the standard of' if prefer in csets else 'closest to',name,delta['AIRMASS'][ical],csets[inew]))
 	if delta['AIRMASS'][inew]>CALIBRATION_AIRMASS_LIMIT: logger.warning(' Calibration set {} for {} has an airmass difference {:.2f} greater than {:.2f}'.format(csets[inew],name,delta['AIRMASS'][inew],CALIBRATION_AIRMASS_LIMIT))
 	return csets[inew]
 
@@ -2299,7 +2306,7 @@ def writeDriver(dp,driver_file='driver.txt',data_folder='',options={},create_fol
 	f.write('\n# Standard star observations\n')
 	obsd,stdmatch = {},{}
 	for k in list(STANDARD_PARAMETERS_REQUIRED.keys()): obsd[k] = []
-	for k in ['FILES','MODE','SLIT','NAME','SPT','AIRMASS','MJD','COORDINATE']: stdmatch[k] = []
+	for k in ['FILES','MODE','SLIT','NAME','SPT','AIRMASS','MJD','COORDINATE','CALS']: stdmatch[k] = []
 	# for st in std_sets_set:
 	# 	fnum = std_sets_set.split(',')[0]).split('-')
 
@@ -2327,6 +2334,7 @@ def writeDriver(dp,driver_file='driver.txt',data_folder='',options={},create_fol
 			obsd['FLAT_FILE'][-1] = 'flat{}.fits'.format(cs)
 			obsd['WAVECAL_FILE'][-1] = 'wavecal{}.fits'.format(cs)
 # data for standard matching
+			stdmatch['CALS'].append(cs)
 			for k in ['FILES','MODE','SLIT','NAME','SPT']: stdmatch[k].append(obsd[k][-1])
 			for k in ['AIRMASS','MJD']: 
 				if k in list(dpstd.columns): stdmatch[k].append(dpstd[k].iloc[0])
@@ -2407,17 +2415,6 @@ def writeDriver(dp,driver_file='driver.txt',data_folder='',options={},create_fol
 				# obsd['FIX-MOVE'].append(str(dpsrc.loc[0,'FIX-MOVE']))
 				# obsd['PREFIX'].append(str(dpsrc.loc[0,'PREFIX']))
 
-# assign calibrations
-				dpcals = dpcal[dpcal['MODE']==m]
-				dpcals.reset_index(inplace=True)
-				if len(dpcals)==0: 
-					if verbose==True: logger.warning(' No calibration files associated with mode {}'.format(dpsrc['MODE'].iloc[0]))
-					cs = cal_sets.split(',')[0]
-				else:
-					cs = matchCalibrations(dpcals,dpsrc)
-				obsd['FLAT_FILE'].append('flat{}.fits'.format(cs))
-				obsd['WAVECAL_FILE'].append('wavecal{}.fits'.format(cs))
-
 # assign flux stds based on closest in airmass (0.2), time (2 hr) and position (10 degree) for first std in set
 # first check if any standards with this mode 
 				dpstdx = dpmatch[dpmatch['MODE']==dpsrc['MODE'].iloc[0]]
@@ -2426,6 +2423,7 @@ def writeDriver(dp,driver_file='driver.txt',data_folder='',options={},create_fol
 					obsd['STD_NAME'].append('UNKNOWN')
 					obsd['STD_SPT'].append('UNKNOWN')
 					obsd['STD_FILES'].append('UNKNOWN')
+					stdcal = ''
 #					obsd['DIFF_AIRMASS'].append(0.)
 				else:
 					dpstdx.reset_index(inplace=True)
@@ -2441,6 +2439,7 @@ def writeDriver(dp,driver_file='driver.txt',data_folder='',options={},create_fol
 #					print(dpstdx,matchref)
 					for k in ['FILES','NAME','SPT']:
 						obsd['STD_{}'.format(k)].append(dpstdx[k].iloc[matchref])
+					stdcal = dpstdx['CALS'].iloc[matchref]
 # SOME WARNINGS
 					for k in list(MATCH_STATS.keys()):
 						if dpstdx['DELTA_{}'.format(k)].iloc[matchref]>MATCH_STATS[k]['limit']/MATCH_STATS[k]['scale']: 
@@ -2449,6 +2448,17 @@ def writeDriver(dp,driver_file='driver.txt',data_folder='',options={},create_fol
 							logger.warning(' Best standard match {} has slit of {}, different from {} slit of {}'.format(obsd['STD_NAME'][-1],dpstdx['SLIT'].iloc[matchref],obsd['NAME'][-1],obsd['SLIT'][-1]))
 					matchtext+='# {} {} ({}) -> {} ({}): dz={:.2f}, separation={:.1f} deg, dtime={:.1f} hr\n'.format(\
 						obsd['MODE'][-1],obsd['NAME'][-1],obsd['FILES'][-1],obsd['STD_NAME'][-1],obsd['STD_FILES'][-1],dpstdx['DELTA_AIRMASS'].iloc[matchref]*MATCH_STATS['AIRMASS']['scale'],dpstdx['DELTA_SEPARATION'].iloc[matchref]*MATCH_STATS['SEPARATION']['scale'],dpstdx['DELTA_MJD'].iloc[matchref]*MATCH_STATS['MJD']['scale']*24.)
+
+# assign calibrations; use those of the standard if possible
+				dpcals = dpcal[dpcal['MODE']==m]
+				dpcals.reset_index(inplace=True)
+				if len(dpcals)==0: 
+					if verbose==True: logger.warning(' No calibration files associated with mode {}'.format(dpsrc['MODE'].iloc[0]))
+					cs = cal_sets.split(',')[0]
+				else:
+					cs = matchCalibrations(dpcals,dpsrc,prefer=stdcal)
+				obsd['FLAT_FILE'].append('flat{}.fits'.format(cs))
+				obsd['WAVECAL_FILE'].append('wavecal{}.fits'.format(cs))
 
 					# fn = sfnum[np.argmin(diff)]
 					# ssets = std_sets.split(',')
