@@ -102,6 +102,11 @@ MATCH_STATS = {
 # largest airmass difference between a source and the calibrations closest in file number
 CALIBRATION_AIRMASS_LIMIT = 0.5
 
+# dead readout channels in the original SpeX detector
+DEAD_COLUMN_THRESHOLD = 0.1 # dead if below this fraction of the neighboring columns
+DEAD_COLUMN_MIN_COUNTS = 10. # minimum counts for this comparison
+DEAD_COLUMN_FOLDER_SUFFIX = '_repaired'
+
 # common moving targts (upper case only)
 COMMON_MOVING_TARGETS = ['MERCURY','VENUS','JUPITER','SATURN','URANUS','NEPTUNE','PLUTO','EUROPA','CALLISTO','GANYMEDE','IO','TITAN','TRITON','CERES','PALLAS']
 
@@ -145,6 +150,7 @@ LOG_PARAMETERS = {
 BATCH_PARAMETERS = {
 	'INSTRUMENT': 'spex',
 	'DATA_FOLDER': '',
+	'REPAIRED_FILES': 'None',
 	'CALS_FOLDER': '',
 	'PROC_FOLDER': '',
 	'QA_FOLDER': '',
@@ -847,8 +853,104 @@ def organizeIRSA(folder,expand=IRSA_FOLDER,outfolder='',verbose=ERROR_CHECKING,m
 
 
 ##################################
-####### CALIBRATION MATCHING #####
+######### RAW DATA CHECKS ########
 ##################################
+
+
+def findDeadColumns(image,threshold=DEAD_COLUMN_THRESHOLD):
+	'''
+	Purpose
+	-------
+	Finds dead readout channels in a raw image from the original SpeX detector. Each 512x512 quadrant is
+	read through 8 channels, so a dead channel leaves every 8th column of one quadrant close to zero.
+	The brightest pixels in each channel are compared to the average of the columns on either side.
+
+	Parameters
+	----------
+	image : numpy array
+		raw image in its original orientation, divided by the number of reads
+
+	threshold : float, default=DEAD_COLUMN_THRESHOLD
+		channels with a median ratio to their neighbors below this value are dead
+
+	Outputs
+	-------
+	list of dead columns, each given as (first row of quadrant, column)
+	'''
+	dead = []
+	if image.shape!=(1024,1024): return dead
+	for r in [0,512]:
+		for c in [0,512]:
+			quad = image[r:r+512,c:c+512]
+			left,right = np.roll(quad,1,axis=1),np.roll(quad,-1,axis=1)
+			left[:,0],right[:,-1] = right[:,0],left[:,-1]
+			faint = np.minimum(left,right)
+			for k in range(8):
+				f = faint[:,k::8]
+				bright = f>=max(np.percentile(f,95),DEAD_COLUMN_MIN_COUNTS)
+				if np.sum(bright)<200: continue
+				ratio = np.median(quad[:,k::8][bright]/(0.5*(left+right)[:,k::8][bright]))
+				if ratio<threshold: dead.extend([(r,c+i) for i in range(k,512,8)])
+	return dead
+
+
+def repairData(folder,outfolder=''):
+	'''
+	Purpose
+	-------
+	Checks all raw files in a folder for dead columns. If there are any, creates a second data folder that has
+	repaired copies of the affected files and links to all of the other files. Dead columns are replaced by the
+	average of the columns on either side. The original files are not changed.
+
+	Parameters
+	----------
+	folder : str
+		path to the folder containing the raw data
+
+	outfolder : str, default=''
+		path to the folder for the repaired data; if empty string, adds "_repaired" to the data folder name
+
+	Outputs
+	-------
+	folder to use for the reduction (the original folder if nothing was repaired), and the numbers of the repaired
+	files as a string, e.g. '139-154' (empty if nothing was repaired)
+	'''
+	if outfolder=='': outfolder = folder.rstrip('/'+os.sep)+DEAD_COLUMN_FOLDER_SUFFIX
+	files = sorted(glob.glob(os.path.join(folder,'*.fits')))
+	repaired = []
+	for file in files:
+		with fits.open(file,ignore_missing_end=True) as hdu:
+			hdu[0].verify('silentfix')
+			if hdu[0].header.get('NAXIS1')!=1024: continue
+			raw = hdu[0].data
+			dead = findDeadColumns(raw/float(hdu[0].header.get('DIVISOR',1)))
+			if len(dead)==0: continue
+			image = raw.astype(float)
+			fixed = copy.deepcopy(image)
+			for r,c in dead:
+				sides = [i for i in [c-1,c+1] if i>=0 and i<image.shape[1]]
+				fixed[r:r+512,c] = np.mean(image[r:r+512,sides],axis=1)
+			if np.issubdtype(raw.dtype,np.integer): fixed = np.round(fixed)
+			hdu[0].data = fixed.astype(raw.dtype)
+			hdu[0].header['DEADFIX'] = (len(dead),'Dead columns replaced by average of neighbors')
+			hdu[0].header['HISTORY'] = 'pyspextool batch: repaired copy of {}'.format(os.path.basename(file))
+			hdu[0].header['HISTORY'] = 'Dead columns {}-{}, rows {}-{}'.format(dead[0][1],dead[-1][1],dead[0][0],dead[-1][0]+511)
+			os.makedirs(outfolder,exist_ok=True)
+			outfile = os.path.join(outfolder,os.path.basename(file))
+			if os.path.lexists(outfile): os.remove(outfile) # never write through a link to the original
+			hdu.writeto(outfile,output_verify='silentfix')
+			repaired.append(os.path.basename(file))
+	if len(repaired)==0: return folder,''
+
+# link to the other files, or copy if links are not possible
+	for file in files:
+		outfile = os.path.join(outfolder,os.path.basename(file))
+		if os.path.basename(file) in repaired or os.path.lexists(outfile): continue
+		try: os.symlink(os.path.relpath(file,outfolder),outfile)
+		except OSError: shutil.copy2(file,outfile)
+	numbers = numberList(sorted(set([int(re.search(r'(\d{1,4})(\.[ab])?\.fits$',f).group(1)) for f in repaired])))
+	logger.warning(' Dead detector columns in raw files {}; repaired copies are in {}'.format(numbers,outfolder))
+	return outfolder,numbers
 
 
 def matchCalibrations(dpcals,dpsrc):
@@ -1916,6 +2018,9 @@ def writeDriver(dp,driver_file='driver.txt',data_folder='',options={},create_fol
 	f.write('\n# Folders and files\n')
 	for x in ['DATA_FOLDER','CALS_FOLDER','PROC_FOLDER','QA_FOLDER']:
 		f.write('{} = {}\n'.format(x,str(driver_param[x])))
+	if str(driver_param['REPAIRED_FILES']) not in ['','None']:
+		f.write('# Dead detector columns were repaired in copies of these raw files; the originals are not changed\n')
+		f.write('REPAIRED_FILES = {}\n'.format(driver_param['REPAIRED_FILES']))
 	for x in ['SCIENCE_FILE_PREFIX','SPECTRA_FILE_PREFIX','COMBINED_SPECTRA_FILE_PREFIX','TELLURIC_FILE_PREFIX','CALIBRATED_FILE_PREFIX','MERGED-ORDERS_FILE_PREFIX']:
 		f.write('{} = {}\n'.format(x,str(driver_param[x])))
 

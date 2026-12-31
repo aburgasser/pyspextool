@@ -120,6 +120,8 @@ class runBatch():
 		# 	required=False, help='set to remake the QA page from scratch (deletes current index.html)')
 		# parser.add_argument('--base', action='store_true',default=False,
 		# 	required=False, help='set to establish a base folder with data, proc and cals folder within (cals and proc are created if they do not exist)')
+		parser.add_argument('--no-repair', action='store_true',default=False,
+			required=False, help='set to skip the check for dead detector columns, and the repair of copies of the affected files, when the driver file is created')
 		parser.add_argument('--qaplot-off', action='store_false',default=True,
 			required=False, help='set to turn OFF QA plots')
 		parser.add_argument('--overwrite', action='store_true',default=False,
@@ -272,11 +274,16 @@ class runBatch():
 				else:
 					dp = batch.processFolder(folders[0])
 					logger.info('\nWARNING: could not find log file {}, this may be a problem later'.format(log_file))
+# check for dead detector columns; if there are any, reduce repaired copies of these files
+				data_folder,repaired = folders[0],''
+				if args['no_repair']==False: data_folder,repaired = batch.repairData(folders[0])
+				options = {'CALS_FOLDER':folders[1],'PROC_FOLDER':folders[2],'QA_FOLDER':folders[3]}
+				if repaired!='': options['REPAIRED_FILES'] = repaired
 				batch.writeDriver(
 					dp,
 					driver_file,
-					data_folder=folders[0],
-					options={'CALS_FOLDER':folders[1],'PROC_FOLDER':folders[2],'QA_FOLDER':folders[3]},
+					data_folder=data_folder,
+					options=options,
 					create_folders=True,
 					check=True,
 					verbose=(not args['quiet']))
