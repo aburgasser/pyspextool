@@ -106,6 +106,8 @@ CALIBRATION_AIRMASS_LIMIT = 0.5
 DEAD_COLUMN_THRESHOLD = 0.1 # dead if below this fraction of the neighboring columns
 DEAD_COLUMN_MIN_COUNTS = 10. # minimum counts for this comparison
 DEAD_COLUMN_FOLDER_SUFFIX = '_repaired'
+# a dead channel is 64 columns; more than this in one frame is a partial readout, which cannot be repaired
+DEAD_COLUMN_MAX = 64
 
 # arc frames with the lamp on and off
 ARC_LAMP_KEYWORD = 'ARG_SRC'
@@ -156,6 +158,7 @@ BATCH_PARAMETERS = {
 	'DATA_FOLDER': '',
 	'REPAIRED_FILES': 'None',
 	'SUBTRACTED_ARCS': 'None',
+	'DROPPED_FILES': 'None',
 	'CALS_FOLDER': '',
 	'PROC_FOLDER': '',
 	'QA_FOLDER': '',
@@ -899,6 +902,42 @@ def findDeadColumns(image,threshold=DEAD_COLUMN_THRESHOLD):
 	return dead
 
 
+def dropPartialReadouts(dp,files):
+	'''
+	Purpose
+	-------
+	Takes frames with a partial readout out of the reduction by setting their type to "ignore" in the log. For a target 
+	or standard the other frame of the A-B pair is dropped too, so that the remaining pairs stay together. Calibration
+	frames keep their type, so that the calibration set is not split; batchReduce() leaves them out.
+
+	Parameters
+	----------
+	dp : pandas DataFrame
+		log entries, in the order in which they were taken; this is changed in place
+
+	files : list
+		names of the raw files with a partial readout
+
+	Outputs
+	-------
+	list of all of the files that are dropped, including the other frames of the pairs
+	'''
+	dropped = []
+	for file in files:
+		if len(dp[dp['FILE']==file])==0: continue
+		row = dp[dp['FILE']==file].iloc[0]
+		if row['TYPE']=='ignore' and file not in dropped: continue
+		if row['TYPE'] in ['target','standard']:
+			same = list(dp.loc[(dp['NAME']==row['NAME']) & (dp['MODE']==row['MODE']) & ((dp['TYPE']==row['TYPE']) | dp['FILE'].isin(dropped)),'FILE'])
+			ind = same.index(file)
+			dropped.extend(same[ind-ind%2:ind-ind%2+2])
+		else: dropped.append(file)
+		logger.warning(' Raw file {} ({}) has a partial readout and is dropped from the reduction{}'.format(file,row['NAME'],', with its A-B pair' if row['TYPE'] in ['target','standard'] else ''))
+	dropped = sorted(set(dropped))
+	dp.loc[dp['FILE'].isin(dropped) & (dp['TYPE']!='calibration'),'TYPE'] = 'ignore'
+	return dropped
+
+
 def matchArcPairs(files):
 	'''
 	Purpose
@@ -965,17 +1004,24 @@ def repairData(folder,outfolder=''):
 	Arc lamp frames that have a matching frame with the lamp off (see matchArcPairs) are also subtracted here, to remove
 	the thermal background in LXD. The result is saved in the second data folder under the name of the lamp-on frame 
 	(arc_on0037 becomes arc0037), and the third output gives the numbers of these frames.
+
+	Frames with more than DEAD_COLUMN_MAX dead columns have a partial readout. They are not repaired; the fourth output is
+	the list of their names, for dropPartialReadouts().
 	'''
 	if outfolder=='': outfolder = folder.rstrip('/'+os.sep)+DEAD_COLUMN_FOLDER_SUFFIX
 	files = sorted(glob.glob(os.path.join(folder,'*.fits')))
-	repaired = []
+	repaired,partial = [],[]
 	for file in files:
+		if '.movie.' in os.path.basename(file): continue
 		with fits.open(file,ignore_missing_end=True) as hdu:
 			hdu[0].verify('silentfix')
 			if hdu[0].header.get('NAXIS1')!=1024: continue
 			raw = hdu[0].data
 			dead = findDeadColumns(raw/float(hdu[0].header.get('DIVISOR',1)))
 			if len(dead)==0: continue
+			if len(dead)>DEAD_COLUMN_MAX:
+				partial.append(os.path.basename(file))
+				continue
 			image = raw.astype(float)
 			fixed = copy.deepcopy(image)
 			for r,c in dead:
@@ -1011,7 +1057,7 @@ def repairData(folder,outfolder=''):
 			arcs.append(int(re.search(r'(\d+)\.[ab]\.fits$',file).group(1)))
 	arcs = numberList(sorted(arcs)) if len(arcs)>0 else ''
 	if arcs!='': logger.info(' Subtracted arc on/off pairs {} are in {}'.format(arcs,outfolder))
-	if len(repaired)==0 and arcs=='': return folder,'',''
+	if len(repaired)==0 and arcs=='': return folder,'','',partial
 
 # link to the other files, or copy if links are not possible
 	for file in files:
@@ -1019,10 +1065,10 @@ def repairData(folder,outfolder=''):
 		if os.path.basename(file) in repaired or os.path.lexists(outfile): continue
 		try: os.symlink(os.path.relpath(file,outfolder),outfile)
 		except OSError: shutil.copy2(file,outfile)
-	if len(repaired)==0: return outfolder,'',arcs
+	if len(repaired)==0: return outfolder,'',arcs,partial
 	numbers = numberList(sorted(set([int(re.search(r'(\d{1,4})(\.[ab])?\.fits$',f).group(1)) for f in repaired])))
 	logger.warning(' Dead detector columns in raw files {}; repaired copies are in {}'.format(numbers,outfolder))
-	return outfolder,numbers,arcs
+	return outfolder,numbers,arcs,partial
 
 
 def matchCalibrations(dpcals,dpsrc):
@@ -1134,11 +1180,14 @@ def processFolder(folder,verbose=False):
 	hpar = {}
 	for k in list(HEADER_DATA.keys()): hpar[k] = []
 	hpar['FILE'] = []
+	partial = []
 	for i,f in enumerate(files):
 		hpar['FILE'].append(os.path.basename(f))
 		hdu = fits.open(f,ignore_missing_end=True)
 		hdu[0].verify('silentfix')
 		header = hdu[0].header
+		if header.get('NAXIS1')==1024 and '.movie.' not in f:
+			if len(findDeadColumns(hdu[0].data/float(header.get('DIVISOR',1))))>DEAD_COLUMN_MAX: partial.append(os.path.basename(f))
 		hdu.close()
 		for k in list(HEADER_DATA.keys()):
 			ref = ''
@@ -1359,6 +1408,9 @@ def processFolder(folder,verbose=False):
 						dp.loc[dp['FILE']==dpsel.loc[len(dpsel)-1,'FILE'],'TYPE']='ignore'
 						logger.info(' Repeat pointing; setting file {} for source {} to ignore'.format(dpsel.loc[len(dpsel)-1,'FILE'],n))
 
+
+# drop frames with a partial readout
+	dropPartialReadouts(dp,partial)
 
 # No standards? throw a warning
 	dpt = dp[dp['TYPE']=='standard']
@@ -2103,6 +2155,9 @@ def writeDriver(dp,driver_file='driver.txt',data_folder='',options={},create_fol
 	if str(driver_param['REPAIRED_FILES']) not in ['','None']:
 		f.write('# Dead detector columns were repaired in copies of these raw files; the originals are not changed\n')
 		f.write('REPAIRED_FILES = {}\n'.format(driver_param['REPAIRED_FILES']))
+	if str(driver_param['DROPPED_FILES']) not in ['','None']:
+		f.write('# These raw files are not used, because of a partial readout of the frame or of its A-B pair\n')
+		f.write('DROPPED_FILES = {}\n'.format(driver_param['DROPPED_FILES']))
 	if str(driver_param['SUBTRACTED_ARCS']) not in ['','None']:
 		f.write('# These arc frames were made by subtracting the frame with the lamp off from the one with it on\n')
 		f.write('SUBTRACTED_ARCS = {}\n'.format(driver_param['SUBTRACTED_ARCS']))
@@ -2576,6 +2631,8 @@ def batchReduce(
 
 # reduce all calibrations
 	cal_sets = parameters['CAL_SETS'].split(',')
+	dropped = [] if str(parameters['DROPPED_FILES']) in ['','None'] else extract_filestring(str(parameters['DROPPED_FILES']),'index')
+	isdropped = lambda x: int(re.search(r'(\d{{{}}})\.[ab]\.fits$'.format(setup.state['nint']),x).group(1)) in dropped
 	if parameters['CALIBRATIONS']==True:
 		for cs in cal_sets:
 # flats
@@ -2586,7 +2643,7 @@ def batchReduce(
 				'suffix': '.b', 'extension': '.fits'}
 			temp_files.extend(make_full_path(parameters['DATA_FOLDER'],cs, indexinfo=indexinfo,exist=False))
 			temp_files = list(filter(lambda x: os.path.exists(x),temp_files))
-			input_files = list(filter(lambda x: parameters['FLAT_FILE_PREFIX'] in x,temp_files))
+			input_files = [x for x in temp_files if parameters['FLAT_FILE_PREFIX'] in x and isdropped(x)==False]
 			if len(input_files)==0: raise pySpextoolError('Cannot find any of the flat files {}'.format(temp_files))
 			fnum = [int(os.path.basename(f).replace(parameters['FLAT_FILE_PREFIX'],'').replace('.a.fits','').replace('.b.fits','')) for f in input_files]
 			fstr = '{}'.format(numberList(fnum))
@@ -2605,7 +2662,7 @@ def batchReduce(
 				'suffix': '.b', 'extension': '.fits'}
 			temp_files.extend(make_full_path(parameters['DATA_FOLDER'],cs, indexinfo=indexinfo,exist=False))
 			temp_files = list(filter(lambda x: os.path.exists(x),temp_files))
-			input_files = list(filter(lambda x: parameters['ARC_FILE_PREFIX'] in x,temp_files))
+			input_files = [x for x in temp_files if parameters['ARC_FILE_PREFIX'] in x and isdropped(x)==False]
 			if len(input_files)==0: raise pySpextoolError('Cannot find any of the arc files {}'.format(temp_files))
 # if there are arc frames with the background subtracted, use only these
 			diff_files = [f for f in input_files if fits.getheader(f,ignore_missing_end=True).get('ARCDIFF',False)==True]

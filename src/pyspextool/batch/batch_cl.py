@@ -14,11 +14,13 @@ logger = logging.getLogger('pyspextool.batch.batch_cl')
 import os
 import pandas as pd
 from pathlib import Path
+import re
 import shutil
 import sys
 
 from pyspextool.batch import batch, qa
 from pyspextool.pyspextoolerror import pySpextoolError
+from pyspextool.utils.arrays import numberList
 
 LOG_FILE_PREFIX_DEFAULT = 'log'
 DRIVER_FILE_PREFIX_DEFAULT = 'driver'
@@ -275,11 +277,13 @@ class runBatch():
 					dp = batch.processFolder(folders[0])
 					logger.info('\nWARNING: could not find log file {}, this may be a problem later'.format(log_file))
 # check for dead detector columns; if there are any, reduce repaired copies of these files
-				data_folder,repaired,arcs = folders[0],'',''
-				if args['no_repair']==False: data_folder,repaired,arcs = batch.repairData(folders[0])
+				data_folder,repaired,arcs,partial = folders[0],'','',[]
+				if args['no_repair']==False: data_folder,repaired,arcs,partial = batch.repairData(folders[0])
+				dropped = batch.dropPartialReadouts(dp,partial)
 				options = {'CALS_FOLDER':folders[1],'PROC_FOLDER':folders[2],'QA_FOLDER':folders[3]}
 				if repaired!='': options['REPAIRED_FILES'] = repaired
 				if arcs!='': options['SUBTRACTED_ARCS'] = arcs
+				if len(dropped)>0: options['DROPPED_FILES'] = numberList(sorted([int(re.search(r'(\d+)\.[ab]\.fits$',x).group(1)) for x in dropped]))
 				batch.writeDriver(
 					dp,
 					driver_file,

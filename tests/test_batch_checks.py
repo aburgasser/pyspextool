@@ -35,7 +35,7 @@ def test_repair_data(tmp_path):
     write_raw(data / "spc0002.b.fits", make_raw(dead=True))
     original = (data / "spc0002.b.fits").read_bytes()
     for _ in range(2):  # a second run gives the same result
-        folder, numbers, arcs = batch.repairData(str(data) + "/")
+        folder, numbers, arcs, _ = batch.repairData(str(data) + "/")
         assert folder == str(data) + "_repaired"
         assert numbers == "2"
         assert arcs == ""
@@ -53,8 +53,32 @@ def test_repair_data(tmp_path):
 
 def test_repair_data_without_dead_columns(tmp_path):
     write_raw(tmp_path / "spc0001.a.fits", make_raw())
-    assert batch.repairData(str(tmp_path)) == (str(tmp_path), "", "")
+    assert batch.repairData(str(tmp_path)) == (str(tmp_path), "", "", [])
     assert os.path.exists(str(tmp_path) + "_repaired") is False
+
+
+def test_partial_readout(tmp_path):
+    # three dead channels: not repaired, reported instead
+    image = make_raw()
+    for k in [1, 3, 6]:
+        image[0:512, 512+k:1024:8] = 0
+    write_raw(tmp_path / "spc0003.b.fits", image)
+    write_raw(tmp_path / "spc0004.a.fits", make_raw())
+    assert batch.repairData(str(tmp_path)) == (str(tmp_path), "", "", ["spc0003.b.fits"])
+
+
+def test_drop_partial_readouts():
+    names = ["flat0001.a.fits"] + [f"spc{i:04d}.a.fits" for i in range(2, 12)]
+    dp = pd.DataFrame({"FILE": names, "MODE": "Prism",
+                       "NAME": ["flat_lamp"] + ["T"] * 6 + ["S"] * 4,
+                       "TYPE": ["calibration"] + ["target"] * 6 + ["standard"] * 4})
+    bad = ["flat0001.a.fits", "spc0005.a.fits", "spc0006.a.fits"]
+    dropped = batch.dropPartialReadouts(dp, bad)
+    # 5 is paired with 4, and 6 with 7; the calibration frame keeps its type
+    assert dropped == ["flat0001.a.fits"] + [f"spc{i:04d}.a.fits" for i in [4, 5, 6, 7]]
+    assert list(dp["TYPE"]) == ["calibration"] + ["target"] * 2 + ["ignore"] * 4 + ["standard"] * 4
+    # frames already ignored in the log change nothing
+    assert batch.dropPartialReadouts(dp, bad[1:]) == []
 
 
 def test_match_calibrations():
@@ -96,7 +120,7 @@ def test_subtract_arcs(tmp_path, on, off, result):
     write_arc(data / result.replace("37", "22"), 500.0, "On")
     original = (data / on).read_bytes()
     for _ in range(2):  # a second run gives the same result
-        folder, numbers, arcs = batch.repairData(str(data))
+        folder, numbers, arcs, _ = batch.repairData(str(data))
         assert (numbers, arcs) == ("", "37")
         assert (data / on).read_bytes() == original
         with fits.open(os.path.join(folder, result)) as hdu:
