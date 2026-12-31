@@ -1627,6 +1627,10 @@ def readDriver(
 						dp.at[dp.index[i],'NOD'] = str(options[k]).strip().upper()
 					del options[k]
 
+# each aperture needs its own guess, so A-B needs two numbers, e.g. guess=3.7,11.2
+			if dp['APERTURE_METHOD'].iloc[i]=='guess' and str(dp['NOD'].iloc[i]).upper()=='A-B' and len(dp['APERTURE_POSITIONS'].iloc[i])<2:
+				logger.warning(' Only one guess position for {} {} in A-B mode, so only one of the two spectra in each pair will be extracted; give two, e.g. guess=3.7,11.2'.format(dp['NAME'].iloc[i],dp['FILES'].iloc[i]))
+
 # downselect orders and set scaling order (don't do for prism!)
 			if str(dp['MODE'].iloc[i]).upper() != 'PRISM':
 				for par in ['ORDERS','SCALE_ORDER']:

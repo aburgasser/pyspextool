@@ -982,7 +982,8 @@ def find_spatialprofile_peaks(
     profiles:list,
     method_info:dict,
     fwhm:int | float=0.8,
-    ybuffer:int=1
+    ybuffer:int=1,
+    guess_limit:int | float=2.0
 ):
     
     """
@@ -1030,6 +1031,12 @@ def find_spatialprofile_peaks(
         The number of pixels on the edge of the orders to ignore.  Useful
         as sometimes there is a downturn that can mess with the finding
         routine.
+
+    guess_limit : int or float, default 2.0 (arcseconds)
+        Only used if `method` is 'guess'.  The fit to each peak uses only the
+        profile within `guess_limit` of its guess position, or up to halfway
+        to the next guess if that is closer.  If the fitted position is
+        outside of this range, the guess position is used.
     
 
     Returns
@@ -1077,6 +1084,9 @@ def find_spatialprofile_peaks(
 
     check_parameter('find_spatialprofile_peaks', 'ybuffer', 
                     ybuffer, 'int')            
+
+    check_parameter('find_spatialprofile_peaks', 'guess_limit', 
+                    guess_limit, ['int', 'float'])
 
     # fmt: on
     
@@ -1243,23 +1253,48 @@ def find_spatialprofile_peaks(
 
             for j in range(npeaks):
 
+                # Limit the range around the guess so that two guesses
+                # cannot end up on the same peak
+
+                guess = float(peaks_guess[i, j])
+                others = np.delete(peaks_guess[i, :], j)
+                limit = float(guess_limit)
+                if others.size > 0:
+
+                    limit = min(limit, np.min(np.abs(others-guess))/2)
+
+                z = np.abs(angles-guess) <= limit
+
                 # Get the index number for the guess position
 
-                idx = int(find_index(angles, float(peaks_guess[i, j])))
+                idx = int(find_index(angles, guess))
 
                 # Do the fit to the absolute value of the profile
 
-                p0 = [abs_profile[idx], peaks_guess[i, j], fwhm / 2.354, 0]
+                p0 = [abs_profile[idx], guess, fwhm / 2.354, 0]
 
-                fit = fit_peak1d(angles, abs_profile, p0=p0)
+                position, width = np.nan, np.nan
+                if np.sum(z) > len(p0):
 
-                peak_positions[i, j] = fit['parms'][1]
-                peak_widths[i, j] = fit['parms'][2]
+                    fit = fit_peak1d(angles[z], abs_profile[z], p0=p0)
+                    position, width = fit['parms'][1], fit['parms'][2]
+
+                # Use the guess itself if the fit failed or left the range
+
+                if not np.abs(position-guess) <= limit:
+
+                    logger.warning(
+                        f' No peak found within {limit:.1f} arcsec of the '
+                        f'guess position {guess:.1f}; using the guess.')
+                    position, width = guess, fwhm / 2.354
+
+                peak_positions[i, j] = position
+                peak_widths[i, j] = width
 
                 # Get the aperture sign relative to the original profile.
                 # Find the index of the fitted position first.
 
-                idx = int(find_index(angles, fit['parms'][1]))
+                idx = int(find_index(angles, position))
                 
                 peak_signs[i, j] = 1 if profile[idx] > 0 else -1
                 
