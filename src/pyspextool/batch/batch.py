@@ -2570,6 +2570,7 @@ def batchReduce(
 						indexinfo = {'nint': setup.state['nint'], 'prefix': parameters['SPECTRA_FILE_PREFIX'], 'suffix': '', 'extension': '.fits'}
 						fnums = extract_filestring(fset,'index')
 						nloop = int(len(fnums)/nim)
+						if len(fnums)%nim!=0: raise pySpextoolError('Odd number of files ({}) for {} in A-B mode; fix FILES in the driver'.format(spar['FILES'],spar['NAME']))
 						for loop in range(nloop):
 							files = make_full_path(parameters['PROC_FOLDER'], fnums[loop*nim:loop*nim+nim], indexinfo=indexinfo,exist=False)
 # check if first file of pair is present - skip if not overwriting
