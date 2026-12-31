@@ -1,6 +1,7 @@
 from astropy.io import fits
 import os
 import logging
+import numpy as np
 
 from pyspextool import config as setup
 from pyspextool.telluric import config
@@ -120,6 +121,18 @@ def write_telluric_spectra(
     std_hdrinfo = get_headerinfo(config.state["standard_astropyheader"])
 
     #
+    # Get the standard's magnitudes.  A reflectance correction does not use them,
+    # so write missing values as blank keywords (FITS headers cannot hold NaN).
+    #
+
+    bmag = float("{:.3f}".format(config.state["standard_bmag"]))
+    vmag = float("{:.3f}".format(config.state["standard_vmag"]))
+
+    if config.state["correction_type"] == "reflectance":
+        bmag = None if np.isnan(bmag) else bmag
+        vmag = None if np.isnan(vmag) else vmag
+
+    #
     # Write the (Vega) model to disk if requested.
     #
 
@@ -152,11 +165,9 @@ def write_telluric_spectra(
         ]
         hdrinfo["FILENAME"] = filename
 
-        mag = float("{:.3f}".format(config.state["standard_bmag"]))
-        hdrinfo["STD_BMAG"] = (mag, "Telluric standard B mag")
+        hdrinfo["STD_BMAG"] = (bmag, "Telluric standard B mag")
 
-        mag = float("{:.3f}".format(config.state["standard_vmag"]))
-        hdrinfo["STD_VMAG"] = (mag, "Telluric standard V mag")
+        hdrinfo["STD_VMAG"] = (vmag, "Telluric standard V mag")
 
         # Now deal with the units
 
@@ -240,11 +251,9 @@ def write_telluric_spectra(
     ]
     hdrinfo["FILENAME"] = filename
 
-    mag = float("{:.3f}".format(config.state["standard_bmag"]))
-    hdrinfo["STD_BMAG"] = (mag, "Telluric standard B mag")
+    hdrinfo["STD_BMAG"] = (bmag, "Telluric standard B mag")
 
-    mag = float("{:.3f}".format(config.state["standard_vmag"]))
-    hdrinfo["STD_VMAG"] = (mag, "Telluric standard V mag")
+    hdrinfo["STD_VMAG"] = (vmag, "Telluric standard V mag")
 
     value = [
         config.state["standardfile_fullname"],
@@ -265,13 +274,13 @@ def write_telluric_spectra(
     hdrinfo["TC_STDT"] = value
 
     value = [
-        float("{:.3f}".format(config.state["standard_bmag"])),
+        bmag,
         "Telluric standard B mag",
     ]
     hdrinfo["TC_STDB"] = value
 
     value = [
-        float("{:.3f}".format(config.state["standard_vmag"])),
+        vmag,
         "Telluric standard V mag",
     ]
     hdrinfo["TC_STDV"] = value
