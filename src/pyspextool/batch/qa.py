@@ -86,6 +86,15 @@ def nicedate(
 	return output
 
 
+def totalIntegration(log):
+	'''
+	Returns the total integration in seconds of a set of log entries: exposure time x coadds, summed over the images.
+	'''
+	exposure = pd.to_numeric(log['INTEGRATION'],errors='coerce')
+	if 'COADDS' in list(log.columns): exposure = exposure*pd.to_numeric(log['COADDS'],errors='coerce').fillna(1)
+	return float(np.nansum(exposure))
+
+
 ##############################
 ##### INTERACTIVE VIEWER #####
 ##############################
@@ -490,7 +499,7 @@ def makeQApage(
 				stxt = stxt.replace('[TARGET_DESIGNATION]',desig)
 				stxt = stxt.replace('[UT_START]',str(sci_log['UT_TIME'].iloc[0]).split('.')[0])
 				stxt = stxt.replace('[UT_END]',str(sci_log['UT_TIME'].iloc[len(sci_log)-1]).split('.')[0])
-				stxt = stxt.replace('[TARGET_INTEGRATION]','{:.1f}'.format(np.nansum(sci_log['INTEGRATION'])))
+				stxt = stxt.replace('[TARGET_INTEGRATION]','{:.1f}'.format(totalIntegration(sci_log)))
 				if 'fixed' in driver['TARGETS']['FIX-MOVE'][fcntr]:
 					stxt = stxt.replace('[TARGET_COORDINATE]',coord)
 					stxt = stxt.replace('[TARGET_ALADIN_URL]',\

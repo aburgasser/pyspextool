@@ -1,6 +1,7 @@
 import os
 import re
 
+import pandas as pd
 import pytest
 
 import pyspextool as ps
@@ -47,3 +48,9 @@ def test_hlines():
     assert lines["Br\u03b3"]["x"] == pytest.approx(2.166120)
     assert "H\u03b1" not in lines
     assert lines["Br 10"]["n"] == 6
+
+
+def test_total_integration():
+    log = pd.DataFrame({"INTEGRATION": [30.0, 30.0, 5.0], "COADDS": [4, 4, 1]})
+    assert qa.totalIntegration(log) == 245.0
+    assert qa.totalIntegration(log[["INTEGRATION"]]) == 65.0
