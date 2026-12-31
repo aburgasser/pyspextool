@@ -1,5 +1,7 @@
 import os
 
+import numpy as np
+
 from pyspextool import config as setup
 from pyspextool.extract import config as extractconfig
 
@@ -66,6 +68,8 @@ def extract(
         The reduction mode to be used.
         If 'A', then no pair subtraction is done.
         If 'A-B', then each pair of images is subtracted.
+        If 'A-SKY', then `files` gives pairs of a source image and a sky image.
+        The sky is subtracted, and only the source image is extracted.
 
     files : str or list
         If type is str, then a comma-separated string of full file names, 
@@ -487,13 +491,13 @@ def extract(
         inputfiles_exist=True,
         outputpath_exist=True)
 
-    if file_info['nfiles'] % 2 != 0 and reduction_mode == 'A-B':
+    if file_info['nfiles'] % 2 != 0 and reduction_mode != 'A':
 
         message = "The number of images must be even when "+ \
-            "`reduction_mode`='A-B'."
+            "`reduction_mode`='"+reduction_mode+"'."
         raise pySpextoolError(message)
 
-    if reduction_mode.upper() == 'A-B':
+    if reduction_mode.upper() in ['A-B', 'A-SKY']:
 
         nloop = int(file_info['nfiles'] / 2)
 
@@ -515,7 +519,7 @@ def extract(
             input_subset = file_info['input_fullnames'][i]
             output_subset = file_info['output_rootnames'][i]
         
-        if reduction_mode.upper() == 'A-B':
+        if reduction_mode.upper() in ['A-B', 'A-SKY']:
 
             input_subset = file_info['input_fullnames'][i * 2:i * 2 + 2]
             output_subset = file_info['output_rootnames'][i * 2:i * 2 + 2]
@@ -533,6 +537,7 @@ def extract(
             correct_nonlinearity=parms['correct_nonlinearity'],
             detector_info=detector_info,
             write_rectified_orders=parms['write_rectified_orders'],
+            sky_subtract=(reduction_mode.upper() == 'A-SKY'),
             verbose=parms['verbose'],
             qa_show=parms['qa_show'],
             qa_write=parms['qa_write'],
@@ -563,6 +568,15 @@ def extract(
             qa_showscale=parms['qa_showscale'],
             qa_showblock=parms['qa_showblock'],
         )
+
+        # Without a B beam all of the apertures are positive.  The measured
+        # signs can be wrong if the source fills the slit.
+
+        if reduction_mode.upper() in ['A', 'A-SKY'] and aperture_signs is None:
+
+            naps = extractconfig.state['naps']
+            extractconfig.state['average_aperturesigns'] = np.ones(naps,
+                                                                   dtype=int)
 
         # Select orders
 

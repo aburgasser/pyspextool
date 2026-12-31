@@ -5,7 +5,9 @@ import pandas as pd
 import pytest
 from astropy.io import fits
 
+import pyspextool as ps
 from pyspextool.batch import batch
+from pyspextool.pyspextoolerror import pySpextoolError
 
 
 def make_raw(dead=False, level=500.0):
@@ -201,3 +203,42 @@ def test_combined_sets():
     assert groups[0]["SUFFIX"] == "11-45"
     assert groups[0]["FILES"] == [11, 12, 13, 14, 19, 20, 42, 43, 44, 45]
     assert batch.combinedSets(targets(COMBINE_SETS=[True, False] + [True] * 4)) == []
+
+
+def test_extraction_steps(tmp_path):
+    ps.pyspextool_setup("spex")
+    for name in ["sky0100.b", "venus0101.a", "venus0102.a", "arc0103.a", "venus0103.a"]:
+        (tmp_path / f"{name}.fits").touch()
+    par = {"DATA_FOLDER": str(tmp_path), "SPECTRA_FILE_PREFIX": "spectra"}
+    row = {"NAME": "T", "PREFIX": "venus", "FILES": "101-102", "NOD": "A-B", "SKY": None}
+    assert batch.extractionSteps(row, par) == [([101, 102], ["venus", "101,102"], "spectra")]
+    assert batch.extractionSteps({**row, "NOD": "A"}, par) == [
+        ([101], ["venus", "101"], "spectra"), ([102], ["venus", "102"], "spectra")]
+    # one sky image for all, with another prefix
+    steps = batch.extractionSteps({**row, "NOD": "A-SKY", "SKY": 100, "FILES": "101-103"}, par)
+    assert [s[1] for s in steps] == [f"venus0{n}.a.fits,sky0100.b.fits" for n in [101, 102, 103]]
+    assert steps[0][2] == "spectra0101,spectra0100"
+    # a prefix that ends in a digit
+    (tmp_path / "n20101.a.fits").touch()
+    steps = batch.extractionSteps({**row, "PREFIX": "n2", "NOD": "A-SKY", "SKY": 100, "FILES": "101"}, par)
+    assert steps[0][1] == "n20101.a.fits,sky0100.b.fits"
+    # without SKY the files alternate
+    steps = batch.extractionSteps({**row, "NOD": "A-SKY", "FILES": "101,100"}, par)
+    assert steps == [([101, 100], "venus0101.a.fits,sky0100.b.fits", "spectra0101,spectra0100")]
+    with pytest.raises(pySpextoolError):
+        batch.extractionSteps({**row, "FILES": "101-103"}, par)
+
+
+def test_sky_and_background_options(tmp_path):
+    driver = tmp_path / "driver.txt"
+    row = "SCI_SET SXD 0.3x15 fixed ps {} V v {} f.fits w.fits S A0V 9-10 {}\n"
+    driver.write_text("STD_SET SXD 0.3x15 fixed ps A-B S A0V 1 1 v 9-10 f.fits w.fits None\n"
+                      + row.format("A-SKY", "1-6", "sky=7;psf=7.2;background=none;fixed=7.5")
+                      + row.format("A-B", "11-12", "psf=2")
+                      + row.format("A", "13", "fixed=8.4;background=0.5-2.5,12-14"))
+    t = batch.readDriver(str(driver))["TARGETS"]
+    assert t["SKY"][0] == 7 and t["SKY"][1] is None or np.isnan(t["SKY"][1])
+    assert np.isnan(t["BACKGROUND_RADIUS"][0]) and t["BACKGROUND_RADIUS"][1] == 2.5
+    assert t["APERTURE"] == [7.2, 1.5, 1.5] and t["PSF_RADIUS"] == [7.2, 2.0, 1.5]
+    assert t["BACKGROUND_REGIONS"][2] == "0.5-2.5,12-14"
+    assert not isinstance(t["BACKGROUND_REGIONS"][1], str)

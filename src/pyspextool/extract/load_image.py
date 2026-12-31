@@ -34,6 +34,7 @@ def load_image(
     correct_nonlinearity:bool=None,
     detector_info: dict = None,
     write_rectified_orders: bool = None,
+    sky_subtract: bool = False,
     verbose: bool = None,
     qa_show: bool = None,
     qa_showscale: float | int = None,
@@ -105,6 +106,11 @@ def load_image(
         If False, then the rectified orders are not written to disk.
         If True, then the rectified orders are written to disk.
         If None, then the value defaults to the user or package .toml value.
+
+    sky_subtract : {False, True}
+        Set to True if `files` gives a source image followed by a sky image.
+        The sky image is subtracted from the source image, whatever the beam
+        positions in their headers.
 
     verbose : {None, True, False}
         Set to None to default to the user or package .toml value.
@@ -458,6 +464,11 @@ def load_image(
 
         reduction_mode = 'A-B'
 
+        # With a sky frame the first file is always the source, so the files
+        # are not put in the order of their beams.
+
+        reorder = not sky_subtract
+
     else:
 
         message = 'More than two files cannot be passed.'
@@ -470,7 +481,7 @@ def load_image(
         
     # Do we need to reorder because we are IRTF?
 
-    if reduction_mode == 'A-B' and setup.state['irtf'] is True:
+    if reduction_mode == 'A-B' and setup.state['irtf'] is True and reorder:
 
         input_fullpaths, indices = reorder_irtf_files(
             file_info['input_fullpaths'])

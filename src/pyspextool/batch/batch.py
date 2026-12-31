@@ -279,8 +279,9 @@ EXTRACTION_PARAMETERS_OPTIONAL = {
 	'PSF_RADIUS': {'alt':['PSF','PSF_WIDTH','WIDTH'], 'default':1.5},
 	'BACKGROUND_RADIUS': {'alt':['BACKGROUND','BACK'], 'default':2.5},
 	'BACKGROUND_WIDTH': {'alt':[], 'default':4.},
+	'BACKGROUND_REGIONS': {'alt':[], 'default':None},
 	'SCALE_RANGE': {'alt':[], 'default':[1.0,1.5]},
-	'SKY': {'alt':[], 'default':None},
+	'SKY': {'alt':['SKY_FILE'], 'default':None},
 }
 
 
@@ -1008,7 +1009,7 @@ def matchArcPairs(files):
 # prefer the frame that follows if two are equally close
 		off = [n for n in run if info[n]['lamp']=='OFF' and info[n]['settings']==info[num]['settings']]
 		if len(off)>0: pairs.append((info[num]['file'],info[min(off,key=lambda n: (abs(n-num),-n))]['file']))
-		elif True in [info[n]['lamp']=='OFF' for n in run]:
+		elif True in [info[n]['lamp']=='OFF' and info[n]['settings']['GRAT']==info[num]['settings']['GRAT'] for n in run]:
 			logger.warning(' No lamp-off frame with the same settings found for {}; not subtracted'.format(os.path.basename(info[num]['file'])))
 	return pairs
 
@@ -1813,6 +1814,16 @@ def readDriver(
 						if str(options[k]).upper() in ['TRUE','YES','Y','T']: dp.at[dp.index[i],par] = True
 						if str(options[k]).upper() in ['FALSE','NO','N','F']: dp.at[dp.index[i],par] = False
 						del options[k]
+# no background subtraction, or fixed parts of the slit in arcsec, e.g. background=0.5-2.5,12-14
+			nobackground = False
+			for k in ['BACKGROUND_RADIUS',*EXTRACTION_PARAMETERS_OPTIONAL['BACKGROUND_RADIUS']['alt']]:
+				if k in list(options.keys()):
+					if str(options[k]).strip().upper() in ['NONE','NO','FALSE','OFF']:
+						nobackground = True
+						del options[k]
+					elif re.match(r'^[\d.]+-[\d.]+(,[\d.]+-[\d.]+)*$',str(options[k]).strip())!=None:
+						dp.at[dp.index[i],'BACKGROUND_REGIONS'] = str(options[k]).strip()
+						del options[k]
 # set aperture, psf, background widths
 			for par in ['APERTURE','PSF_RADIUS','BACKGROUND_RADIUS','BACKGROUND_WIDTH']:
 				kys = [par,*EXTRACTION_PARAMETERS_OPTIONAL[par]['alt']]
@@ -1821,6 +1832,17 @@ def readDriver(
 						try: dp.at[dp.index[i],par] = float(options[k])
 						except: logger.warning(' Could not interpret {} = {} which must be an float; retaining {}'.format(par,options[k],dp[par].iloc[i]))
 						del options[k]
+# number of the sky frame to subtract from each image in A-SKY mode
+			for k in ['SKY',*EXTRACTION_PARAMETERS_OPTIONAL['SKY']['alt']]:
+				if k in list(options.keys()):
+					try: dp.at[dp.index[i],'SKY'] = int(options[k])
+					except: logger.warning(' Could not interpret SKY = {} which must be one file number'.format(options[k]))
+					del options[k]
+# background=none turns off the background subtraction; optimal extraction needs it, so the spectrum is a sum within psf
+			if nobackground==True:
+				for par in ['BACKGROUND_RADIUS','BACKGROUND_WIDTH']: dp.at[dp.index[i],par] = np.nan
+				dp.at[dp.index[i],'APERTURE'] = max(float(dp['APERTURE'].iloc[i]),float(dp['PSF_RADIUS'].iloc[i]))
+				dp.at[dp.index[i],'PSF_RADIUS'] = dp['APERTURE'].iloc[i]
 # checks on psf and aperture radii
 			if float(dp['APERTURE'].iloc[i]) > float(dp['PSF_RADIUS'].iloc[i]):
 				dp.at[dp.index[i],'PSF_RADIUS'] = dp['APERTURE'].iloc[i]
@@ -2248,16 +2270,15 @@ def writeDriver(dp,driver_file='driver.txt',data_folder='',options={},create_fol
 	srcmodes.sort()
 
 # cal sets - determine here but print below
-# NOTE - NEED TO ADDRESS CASE WHERE WE HAVE MULTIPLE SETS OF FLATS AND SEPARATE OUT
-	cal_sets=''
+# sets in different modes are separate even if their file numbers follow each other
 	dpcal = dpc[dpc['TYPE']=='calibration']
 	dpcal.reset_index(inplace=True)
-	fnum = np.array(dpcal['FILE_NUMBER'])
-	calf1 = fnum[np.where(np.abs(fnum-np.roll(fnum,1))>1)]
-	calf2 = fnum[np.where(np.abs(fnum-np.roll(fnum,-1))>1)]
-	for i in range(len(calf1)): 
-		if calf1[i]!=calf2[i]: cal_sets+='{:.0f}-{:.0f},'.format(calf1[i],calf2[i])
-	cal_sets = cal_sets[:-1]
+	runs = []
+	for m in sorted(set(dpcal['MODE'])):
+		fnum = np.unique(dpcal.loc[dpcal['MODE']==m,'FILE_NUMBER'])
+		for run in np.split(fnum,np.flatnonzero(np.diff(fnum)>1)+1):
+			if len(run)>1: runs.append((run[0],run[-1]))
+	cal_sets = ','.join(['{:.0f}-{:.0f}'.format(a,b) for a,b in sorted(runs)])
 
 # no cal sets? close it up
 	if cal_sets=='':
@@ -2708,6 +2729,52 @@ def combineSets(group,parameters):
 ###### BATCH REDUCTION ######
 #############################
 
+def extractionSteps(spar,parameters):
+	'''
+	Purpose
+	-------
+	Lists the images to extract one at a time for one set in the driver.
+
+	Parameters
+	----------
+	spar : dict
+		parameters of the set, including NOD, PREFIX, FILES and SKY
+
+	parameters : dict
+		output of readDriver()
+
+	Outputs
+	-------
+	list of (file numbers, files, outputfiles_info), where the last two are inputs for extract(). In A-B mode each step 
+	is a pair of images; in A mode one image; in A-SKY mode one image and its sky image. The sky image is the one given by 
+	the SKY option; without it, FILES must alternate between source and sky images.
+	'''
+	fnums = extract_filestring(str(spar['FILES']),'index')
+	mode = str(spar['NOD']).upper()
+	sky = pd.to_numeric(spar['SKY'],errors='coerce') if 'SKY' in list(spar.keys()) and spar['SKY'] is not None else np.nan
+	nim = 1 if mode=='A' or (mode=='A-SKY' and np.isfinite(sky)) else 2
+	if len(fnums)%nim!=0: raise pySpextoolError('Odd number of files ({}) for {} in {} mode; fix FILES in the driver'.format(spar['FILES'],spar['NAME'],mode))
+	groups = [fnums[i:i+nim] for i in range(0,len(fnums),nim)]
+	if mode!='A-SKY': return [(g,[spar['PREFIX'],','.join([str(n) for n in g])],parameters['SPECTRA_FILE_PREFIX']) for g in groups]
+
+# sky images may have another prefix, so use full file names
+	def rawfile(num):
+		num = str(int(num)).zfill(setup.state['nint'])
+		names = sorted([os.path.basename(f) for f in glob.glob(os.path.join(parameters['DATA_FOLDER'],'*{}.[ab].fits'.format(num)))])
+		same = [f for f in names if f[:-len(num+'.a.fits')]==spar['PREFIX']]
+		if len(same)==1: return same[0]
+# a prefix can end in a digit, so only leave those out for other prefixes
+		names = [f for f in names if not f[:-len(num+'.a.fits')][-1:].isdigit()]
+		if len(names)!=1: raise pySpextoolError('Found {} raw files with number {} for {}'.format(len(names),num,spar['NAME']))
+		return names[0]
+	steps = []
+	for g in groups:
+		if len(g)==1: g = [g[0],int(sky)]
+		output = ['{}{}'.format(parameters['SPECTRA_FILE_PREFIX'],str(n).zfill(setup.state['nint'])) for n in g]
+		steps.append((g,','.join([rawfile(n) for n in g]),','.join(output)))
+	return steps
+
+
 ## CURRENT PROJECT:
 ## run make QA page after each source
 ## generate all the subtracted images first, then all the extractions
@@ -2881,6 +2948,14 @@ def batchReduce(
 					# scikeys = list(filter(lambda x: TARGET_PARAMETERS_REQUIRED['KEY'] in x,list(parameters.keys())))
 					# pkeys = list(filter(lambda x: parameters[x]['MODE']==finfo['mode'],scikeys))
 						sky_files = [parameters['TARGETS']['PREFIX'][key], parameters['TARGETS']['FILES'][key]]
+# in A-SKY mode the source can hide the sky lines, so use the sky images
+						if str(parameters['TARGETS']['NOD'][key]).upper()=='A-SKY':
+							sky_files = []
+							for i in range(len(parameters['TARGETS']['MODE'])):
+								spar = {k: parameters['TARGETS'][k][i] for k in list(parameters['TARGETS'].keys())}
+								if spar['MODE']==finfo['mode'] and str(spar['NOD']).upper()=='A-SKY':
+									sky_files.extend([str(st[1]).split(',')[1] for st in extractionSteps(spar,parameters)])
+							sky_files = ','.join(sorted(set(sky_files)))
 					# else:
 					# 	print(finfo['mode'],parameters['TARGETS']['MODE'])
 					# 	raise
@@ -2922,7 +2997,6 @@ def batchReduce(
 			if x in list(parameters.keys()):
 				if len(parameters[x]['FILES'])==0: logger.warning('No {} files to reduce'.format((x.lower())[-1]))
 				for i,fset in enumerate(parameters[x]['FILES']):
-					fnums = extract_filestring(fset,'index')
 					spar = {}
 					for k in list(parameters[x].keys()): spar[k] = parameters[x][k][i]
 					for k in list(reqkeys.keys()):
@@ -2930,33 +3004,28 @@ def batchReduce(
 					for k in list(EXTRACTION_PARAMETERS_OPTIONAL.keys()):
 						if k not in list(spar.keys()): spar[k] = EXTRACTION_PARAMETERS_OPTIONAL[k]['default']
 # some variants
-					if spar['NOD'] not in ['A-B']: spar['NAPS'] = 1
-					nim = 2
-					if spar['NOD'] in ['A']: nim = 1
+					if spar['NOD'] not in ['A-B']: 
+						spar['NAPS'] = 1
+						if spar['APERTURE_METHOD']=='psAminB': spar['APERTURE_METHOD'] = 'auto'
 					if spar['APERTURE_METHOD'] in ['auto','psAminB']: aperture_find = [spar['APERTURE_METHOD'],spar['NAPS']]
 					else: aperture_find = [spar['APERTURE_METHOD'],spar['APERTURE_POSITIONS']]
-					indexinfo = {'nint': setup.state['nint'], 'prefix': spar['PREFIX'], 'suffix': '', 'extension': '.fits'}
 
 # loop through each pair of images
-					nloop = int(len(fnums)/nim)
-					for loop in range(nloop):
-						ofiles = make_full_path(parameters['PROC_FOLDER'], fnums[loop*nim:loop*nim+nim], indexinfo=indexinfo_out,exist=False)
-						files = make_full_path(parameters['PROC_FOLDER'], fnums[loop*nim:loop*nim+nim], indexinfo=indexinfo,exist=False)
+					for fpair,infiles,outinfo in extractionSteps(spar,parameters):
+						ofiles = make_full_path(parameters['PROC_FOLDER'], fpair, indexinfo=indexinfo_out,exist=False)
 # check if first file of pair is present - skip if not overwriting
 						if os.path.exists(ofiles[0])==True:
-							if parameters['VERBOSE']==True: logger.info(' {} already created; skipping pair {}-{} (use --overwrite option to reextract)'.format(os.path.basename(files[0]),fnums[loop*nim],fnums[loop*nim+nim-1]))
+							if parameters['VERBOSE']==True: logger.info(' {} already created; skipping pair {}-{} (use --overwrite option to reextract)'.format(os.path.basename(ofiles[0]),fpair[0],fpair[-1]))
 						else:
-							fnum = '{}'.format(fnums[loop*nim])
-							if nim>1: fnum+=',{}'.format(fnums[loop*nim+1])
-							if parameters['VERBOSE']==True: logger.info('\nMeasuring profiles for files {}'.format(fnum))
+							if parameters['VERBOSE']==True: logger.info('\nMeasuring profiles for files {}'.format(','.join([str(n) for n in fpair])))
 
 # subtraction and aperture trace only
 							ps.extract.extract(
 								reduction_mode=spar['NOD'],
-								files=[spar['PREFIX'],fnum], # do just a pair
+								files=infiles, # do just a pair
 								flat_fullname=spar['FLAT_FILE'],
 								wavecal_fullname=spar['WAVECAL_FILE'],
-								outputfiles_info=parameters['SPECTRA_FILE_PREFIX'],
+								outputfiles_info=outinfo,
 								identifyapertures_info=aperture_find,
 								aperture_radii=spar['APERTURE'],
 								correct_nonlinearity=True, # default, may not to make variable
@@ -3000,9 +3069,9 @@ def batchReduce(
 					for k in list(EXTRACTION_PARAMETERS_OPTIONAL.keys()):
 						if k not in list(spar.keys()): spar[k] = EXTRACTION_PARAMETERS_OPTIONAL[k]['default']
 # some variants
-					if spar['NOD'] not in ['A-B']: spar['NAPS'] = 1
-					nim = 2
-					if spar['NOD'] in ['A']: nim = 1
+					if spar['NOD'] not in ['A-B']: 
+						spar['NAPS'] = 1
+						if spar['APERTURE_METHOD']=='psAminB': spar['APERTURE_METHOD'] = 'auto'
 					if spar['APERTURE_METHOD'] in ['auto','psAminB']: aperture_find = [spar['APERTURE_METHOD'],spar['NAPS']]
 					else: aperture_find = [spar['APERTURE_METHOD'],spar['APERTURE_POSITIONS']]
 
@@ -3060,37 +3129,35 @@ def batchReduce(
 # otherwise loop through each pair of images
 					else:
 						indexinfo = {'nint': setup.state['nint'], 'prefix': parameters['SPECTRA_FILE_PREFIX'], 'suffix': '', 'extension': '.fits'}
-						fnums = extract_filestring(fset,'index')
-						nloop = int(len(fnums)/nim)
-						if len(fnums)%nim!=0: raise pySpextoolError('Odd number of files ({}) for {} in A-B mode; fix FILES in the driver'.format(spar['FILES'],spar['NAME']))
-						for loop in range(nloop):
-							files = make_full_path(parameters['PROC_FOLDER'], fnums[loop*nim:loop*nim+nim], indexinfo=indexinfo,exist=False)
+						nobackground = not np.isfinite(float(spar['BACKGROUND_RADIUS']))
+						bgregions = spar['BACKGROUND_REGIONS'] if isinstance(spar['BACKGROUND_REGIONS'],str) else None
+						for fpair,infiles,outinfo in extractionSteps(spar,parameters):
+							files = make_full_path(parameters['PROC_FOLDER'], fpair, indexinfo=indexinfo,exist=False)
 # check if first file of pair is present - skip if not overwriting
 							if os.path.exists(files[0])==True and parameters['OVERWRITE']==False:
-								if parameters['VERBOSE']==True: logger.info(' {} already created; skipping pair {}-{} (use --overwrite option to reextract)'.format(os.path.basename(files[0]),fnums[loop*nim],fnums[loop*nim+nim-1]))
+								if parameters['VERBOSE']==True: logger.info(' {} already created; skipping pair {}-{} (use --overwrite option to reextract)'.format(os.path.basename(files[0]),fpair[0],fpair[-1]))
 							else:
-								fnum = '{}'.format(fnums[loop*nim])
-								if nim>1: fnum+=',{}'.format(fnums[loop*nim+1]) # assuming only two files
-								if parameters['VERBOSE']==True: logger.info('\nExtracting files {}'.format(fnum))
+								if parameters['VERBOSE']==True: logger.info('\nExtracting files {}'.format(','.join([str(n) for n in fpair])))
 
 # INSERT HERE GUESS ON +/- APERTURE SIGNS
 
 # now do the full extract
 								ps.extract.extract(
 									reduction_mode=spar['NOD'],
-									files=[spar['PREFIX'],fnum], # do just a pair
+									files=infiles, # do just a pair
 									flat_fullname=spar['FLAT_FILE'],
 									wavecal_fullname=spar['WAVECAL_FILE'],
-									outputfiles_info=parameters['SPECTRA_FILE_PREFIX'],
+									outputfiles_info=outinfo,
 									identifyapertures_info=aperture_find,
 									aperture_radii=spar['APERTURE'],
 									correct_nonlinearity=True, # default, may not to make variable
 									write_rectified_orders=False, # default, may not to make variable
 									aperture_signs=None, # default, may need to make variable
 									include_orders=spar['ORDERS'],
-									bg_annulus=[spar['BACKGROUND_RADIUS'],spar['BACKGROUND_WIDTH']],
-									fix_badpixels=False, # default, may not to make variable
-									psf_radius=spar['PSF_RADIUS'], # note: None ==> not optimal extraction, may need to be updated
+									bg_annulus=None if nobackground==True or bgregions is not None else [spar['BACKGROUND_RADIUS'],spar['BACKGROUND_WIDTH']],
+									bg_regions=bgregions,
+									fix_badpixels=nobackground, # optimal extraction already leaves them out
+									psf_radius=None if nobackground==True else spar['PSF_RADIUS'], # None ==> sum, not optimal extraction
 	#								detector_info={'correct_bias':True},
 									flat_field=True, # default, may not to make variable
 									qa_write=True, # default, may not to make variable
