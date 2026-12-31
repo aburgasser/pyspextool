@@ -107,6 +107,10 @@ DEAD_COLUMN_THRESHOLD = 0.1 # dead if below this fraction of the neighboring col
 DEAD_COLUMN_MIN_COUNTS = 10. # minimum counts for this comparison
 DEAD_COLUMN_FOLDER_SUFFIX = '_repaired'
 
+# arc frames with the lamp on and off
+ARC_LAMP_KEYWORD = 'ARG_SRC'
+ARC_PAIR_SETTINGS = ['GRAT','SLIT','ITIME','CO_ADDS','DIVISOR']
+
 # common moving targts (upper case only)
 COMMON_MOVING_TARGETS = ['MERCURY','VENUS','JUPITER','SATURN','URANUS','NEPTUNE','PLUTO','EUROPA','CALLISTO','GANYMEDE','IO','TITAN','TRITON','CERES','PALLAS']
 
@@ -895,6 +899,48 @@ def findDeadColumns(image,threshold=DEAD_COLUMN_THRESHOLD):
 	return dead
 
 
+def matchArcPairs(files):
+	'''
+	Purpose
+	-------
+	Pairs each arc frame taken with the argon lamp on with the closest frame taken with it off. The state of the lamp 
+	is read from the header (ARC_LAMP_KEYWORD), not from the file name. Both frames must be in the same unbroken run of 
+	arc file numbers and have the same settings.
+
+	Parameters
+	----------
+	files : list
+		paths to raw files; those that are not arc frames are skipped
+
+	Outputs
+	-------
+	list of (lamp-on file, lamp-off file)
+	'''
+	info = {}
+	for file in files:
+		match = re.match(r'arc.*?(\d+)\.[ab]\.fits$',os.path.basename(file))
+		if match==None: continue
+		with fits.open(file,ignore_missing_end=True) as hdu:
+			hdu[0].verify('silentfix')
+			header = hdu[0].header
+		header = {k: str(header.get(k,'')).strip() for k in [ARC_LAMP_KEYWORD,*ARC_PAIR_SETTINGS]}
+		info[int(match.group(1))] = {'file': file, 'lamp': header.pop(ARC_LAMP_KEYWORD).upper(), 'settings': header}
+		if os.path.basename(file).startswith('arc_on') and info[int(match.group(1))]['lamp']=='OFF':
+			logger.warning(' {} has {} = Off in its header, so it is not used as a lamp-on frame; check if it shows arc lines'.format(os.path.basename(file),ARC_LAMP_KEYWORD))
+	pairs = []
+	for num in sorted(info):
+		if info[num]['lamp']!='ON': continue
+		run = [num]
+		while run[0]-1 in info: run.insert(0,run[0]-1)
+		while run[-1]+1 in info: run.append(run[-1]+1)
+# prefer the frame that follows if two are equally close
+		off = [n for n in run if info[n]['lamp']=='OFF' and info[n]['settings']==info[num]['settings']]
+		if len(off)>0: pairs.append((info[num]['file'],info[min(off,key=lambda n: (abs(n-num),-n))]['file']))
+		elif True in [info[n]['lamp']=='OFF' for n in run]:
+			logger.warning(' No lamp-off frame with the same settings found for {}; not subtracted'.format(os.path.basename(info[num]['file'])))
+	return pairs
+
+
 def repairData(folder,outfolder=''):
 	'''
 	Purpose
@@ -916,9 +962,9 @@ def repairData(folder,outfolder=''):
 	folder to use for the reduction (the original folder if nothing was repaired), and the numbers of the repaired
 	files as a string, e.g. '139-154' (empty if nothing was repaired)
 
-	Arc lamp frames taken as an on/off pair (arc_on0037, arc_off0038) are also subtracted here, to remove the thermal
-	background in LXD. The result is saved in the second data folder as an arc frame (arc0037), and the third output 
-	gives the numbers of these frames.
+	Arc lamp frames that have a matching frame with the lamp off (see matchArcPairs) are also subtracted here, to remove
+	the thermal background in LXD. The result is saved in the second data folder under the name of the lamp-on frame 
+	(arc_on0037 becomes arc0037), and the third output gives the numbers of these frames.
 	'''
 	if outfolder=='': outfolder = folder.rstrip('/'+os.sep)+DEAD_COLUMN_FOLDER_SUFFIX
 	files = sorted(glob.glob(os.path.join(folder,'*.fits')))
@@ -948,29 +994,21 @@ def repairData(folder,outfolder=''):
 
 # subtract arc on/off pairs, using the repaired copies if there are any
 	arcs = []
-	for file in files:
-		match = re.match(r'arc_on(\d+)\.[ab]\.fits$',os.path.basename(file))
-		if match==None: continue
-		num = match.group(1)
-		off = [f for f in files if re.match(r'arc_off{}\.[ab]\.fits$'.format(str(int(num)+1).zfill(len(num))),os.path.basename(f))]
-		if len(off)==0:
-			logger.warning(' No arc_off file found for {}; not subtracted'.format(os.path.basename(file)))
-			continue
-		pair = [os.path.join(outfolder,os.path.basename(f)) if os.path.basename(f) in repaired else f for f in [file,off[0]]]
+	for file,off in matchArcPairs(files):
+		pair = [os.path.join(outfolder,os.path.basename(f)) if os.path.basename(f) in repaired else f for f in [file,off]]
 		with fits.open(pair[0],ignore_missing_end=True) as hdu, fits.open(pair[1],ignore_missing_end=True) as hduoff:
 			for h in [hdu,hduoff]: h[0].verify('silentfix')
-			keys = ['GRAT','SLIT','ITIME','DIVISOR']
-			if hdu[0].data.shape!=hduoff[0].data.shape or [hdu[0].header.get(k) for k in keys]!=[hduoff[0].header.get(k) for k in keys]:
-				logger.warning(' {} and {} have different settings; not subtracted'.format(os.path.basename(file),os.path.basename(off[0])))
+			if hdu[0].data.shape!=hduoff[0].data.shape:
+				logger.warning(' {} and {} have different sizes; not subtracted'.format(os.path.basename(file),os.path.basename(off)))
 				continue
 			hdu[0].data = hdu[0].data-hduoff[0].data
 			hdu[0].header['ARCDIFF'] = (True,'Arc lamp on minus arc lamp off')
-			hdu[0].header['HISTORY'] = 'pyspextool batch: {} minus {}'.format(os.path.basename(file),os.path.basename(off[0]))
+			hdu[0].header['HISTORY'] = 'pyspextool batch: {} minus {}'.format(os.path.basename(file),os.path.basename(off))
 			os.makedirs(outfolder,exist_ok=True)
-			outfile = os.path.join(outfolder,'arc{}.a.fits'.format(num))
+			outfile = os.path.join(outfolder,re.sub(r'^arc_on(?=\d)','arc',os.path.basename(file)))
 			if os.path.lexists(outfile): os.remove(outfile) # never write through a link to the original
 			hdu.writeto(outfile,output_verify='silentfix')
-			arcs.append(int(num))
+			arcs.append(int(re.search(r'(\d+)\.[ab]\.fits$',file).group(1)))
 	arcs = numberList(sorted(arcs)) if len(arcs)>0 else ''
 	if arcs!='': logger.info(' Subtracted arc on/off pairs {} are in {}'.format(arcs,outfolder))
 	if len(repaired)==0 and arcs=='': return folder,'',''
@@ -2066,7 +2104,7 @@ def writeDriver(dp,driver_file='driver.txt',data_folder='',options={},create_fol
 		f.write('# Dead detector columns were repaired in copies of these raw files; the originals are not changed\n')
 		f.write('REPAIRED_FILES = {}\n'.format(driver_param['REPAIRED_FILES']))
 	if str(driver_param['SUBTRACTED_ARCS']) not in ['','None']:
-		f.write('# These arc frames were made by subtracting the arc_off file from the arc_on file\n')
+		f.write('# These arc frames were made by subtracting the frame with the lamp off from the one with it on\n')
 		f.write('SUBTRACTED_ARCS = {}\n'.format(driver_param['SUBTRACTED_ARCS']))
 	for x in ['SCIENCE_FILE_PREFIX','SPECTRA_FILE_PREFIX','COMBINED_SPECTRA_FILE_PREFIX','TELLURIC_FILE_PREFIX','CALIBRATED_FILE_PREFIX','MERGED-ORDERS_FILE_PREFIX']:
 		f.write('{} = {}\n'.format(x,str(driver_param[x])))

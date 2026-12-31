@@ -77,19 +77,42 @@ def test_match_calibrations():
     assert batch.matchCalibrations(cals[["FILE_NUMBER"]], target[cols]) == "143-145"
 
 
-def test_subtract_arcs(tmp_path):
+def write_arc(path, level, lamp, **settings):
+    write_raw(path, make_raw(level=level))
+    for key, value in {"ARG_SRC": lamp, "GRAT": "LongXD2.1", **settings}.items():
+        fits.setval(path, key, value=value)
+
+
+@pytest.mark.parametrize("on, off, result", [
+    ("arc_on0037.a.fits", "arc_off0038.b.fits", "arc0037.a.fits"),
+    ("arc0037.a.fits", "arc0038.b.fits", "arc0037.a.fits"),
+    ("arc-00037.a.fits", "arc-00038.a.fits", "arc-00037.a.fits"),
+])
+def test_subtract_arcs(tmp_path, on, off, result):
     data = tmp_path / "data"
     data.mkdir()
-    write_raw(data / "arc_on0037.a.fits", make_raw(level=700.0))
-    write_raw(data / "arc_off0038.b.fits", make_raw(level=200.0))
-    write_raw(data / "arc0022.a.fits", make_raw())
-    folder, numbers, arcs = batch.repairData(str(data))
-    assert (numbers, arcs) == ("", "37")
-    assert len(os.listdir(data)) == 3
-    with fits.open(os.path.join(folder, "arc0037.a.fits")) as hdu:
-        assert hdu[0].header["ARCDIFF"] is True
-        assert np.array_equal(np.unique(hdu[0].data), [0, 2000])
-    assert "ARCDIFF" not in fits.getheader(os.path.join(folder, "arc0022.a.fits"))
+    write_arc(data / on, 700.0, "On")
+    write_arc(data / off, 200.0, "Off")
+    write_arc(data / result.replace("37", "22"), 500.0, "On")
+    original = (data / on).read_bytes()
+    for _ in range(2):  # a second run gives the same result
+        folder, numbers, arcs = batch.repairData(str(data))
+        assert (numbers, arcs) == ("", "37")
+        assert (data / on).read_bytes() == original
+        with fits.open(os.path.join(folder, result)) as hdu:
+            assert hdu[0].header["ARCDIFF"] is True
+            assert np.array_equal(hdu[0].data, make_raw(level=700.0) - make_raw(level=200.0))
+
+
+def test_arc_pairs_use_the_header(tmp_path):
+    # the names say on/off, but the lamp was on in both frames
+    write_arc(tmp_path / "arc_on0037.a.fits", 700.0, "On")
+    write_arc(tmp_path / "arc_off0038.b.fits", 700.0, "On")
+    # different settings, and a lamp-off frame that is not in the same run
+    write_arc(tmp_path / "arc0050.a.fits", 700.0, "On", ITIME=1.0)
+    write_arc(tmp_path / "arc0051.b.fits", 200.0, "Off", ITIME=2.0)
+    write_arc(tmp_path / "arc0060.a.fits", 700.0, "On", ITIME=2.0)
+    assert batch.matchArcPairs(sorted(str(f) for f in tmp_path.iterdir())) == []
 
 
 def test_order_edges_off_detector():
