@@ -1,79 +1,142 @@
-html 
- { 
- overflow: auto; 
- border: none; 
- }
-BODY
- {
- color:#000000;
- background-color:#ffffff;
- font-family:arial;
- }
-a { 
-  text-decoration:none; 
-}
-a:link {color:#660033; }
-a:visited {color:#660033; }
-a:hover { color:#ff0066; }
-h1 {font-size:24pt; color:#330066; }
-h2 {font-size:16pt; color:#330066; text-decoration:italics; }
-h3 {font-size:12pt; color:#330066; text-decoration:italics; }
-
-img { border: 1px solid black; }
-
-table, th, td {
-  border: 0px solid black;
-  border-collapse: collapse;
-  background-color:#eeeeee
-}
-th, td {
-  padding: 15px;
+/* pyspextool QA page. Three styles, chosen with the buttons at the top of the page:
+   bright (default), dark and compact. Change the colors and fonts in these three blocks. */
+:root {
+  --scheme: light;
+  --font: "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --head-font: "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --size: 16px;
+  --page: #ffffff;
+  --text: #1f2328;
+  --muted: #57606a;       /* field names */
+  --heading: #16324f;
+  --link: #0b5cad;
+  --panel: #f4f5f7;      /* source information and section buttons */
+  --rule: #d5d9de;       /* thin lines */
+  --button: #16324f;      /* button background */
+  --button-text: #ffffff;
+  --plot: #ffffff;        /* plot background */
+  --axis: #333333;
+  --telluric: #ececec;
+  --final: #257de0;       /* final spectrum */
+  --exposure: #a8a8a8;    /* individual exposures */
+  --order-a: #f47230;     /* alternating orders */
+  --order-b: #00b894;
+  --hline: #6a4ce2;       /* H I lines */
 }
 
-.collapsible {
-  background-color: #eee;
-  color: #444;
-  cursor: pointer;
-  padding: 18px;
-  width: 100%;
-  border: none;
-  text-align: left;
-  outline: none;
-  font-size: 15px;
+[data-style="dark"] {
+  --scheme: dark;
+  --font: "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --head-font: "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --size: 16px;
+  --page: #1c1f24;
+  --text: #e8eaed;
+  --muted: #a9b0ba;       /* field names */
+  --heading: #ffffff;
+  --link: #8ec5ff;
+  --panel: #272b32;      /* source information and section buttons */
+  --rule: #414750;       /* thin lines */
+  --button: #0b0d10;      /* button background */
+  --button-text: #ffffff;
+  --plot: #1c1f24;        /* plot background */
+  --axis: #c9ced6;
+  --telluric: #2b3038;
+  --final: #338ced;       /* final spectrum */
+  --exposure: #7d838c;    /* individual exposures */
+  --order-a: #e76624;     /* alternating orders */
+  --order-b: #00a888;
+  --hline: #9887ef;       /* H I lines */
 }
 
-.active, .collapsible:hover {
-  background-color: #ccc;
+[data-style="compact"] {
+  --scheme: light;
+  --font: -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  --head-font: -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  --size: 14px;
+  --page: #ffffff;
+  --text: #1d2525;
+  --muted: #4d5c5c;       /* field names */
+  --heading: #0d4f4f;
+  --link: #0a6b6b;
+  --panel: #eef4f3;      /* source information and section buttons */
+  --rule: #c9d8d6;       /* thin lines */
+  --button: #0d4f4f;      /* button background */
+  --button-text: #ffffff;
+  --plot: #ffffff;        /* plot background */
+  --axis: #333333;
+  --telluric: #ececec;
+  --final: #257de0;       /* final spectrum */
+  --exposure: #a8a8a8;    /* individual exposures */
+  --order-a: #f47230;     /* alternating orders */
+  --order-b: #00b894;
+  --hline: #6a4ce2;       /* H I lines */
 }
 
-.content {
-  padding: 0 18px;
-  display: none;
-  overflow: hidden;
-  background-color: #f1f1f1;
-}
+html { color-scheme: var(--scheme); overflow-y: scroll; }
+body { margin: 0 auto; padding: 24px 24px 60px; max-width: 1120px; background: var(--page); color: var(--text); font: var(--size)/1.5 var(--font); }
+a { color: var(--link); text-decoration: none; }
+a:hover { text-decoration: underline; }
+h1, h2, h3, h4 { font-family: var(--head-font); color: var(--heading); line-height: 1.2; }
+h1 { margin: 0 0 16px; font-size: 1.9em; }
+h2 { margin: 36px 0 12px; padding-bottom: 6px; border-bottom: 1px solid var(--rule); font-size: 1.4em; }
+h3 { margin: 28px 0 4px; font-size: 1.2em; }
+h4 { margin: 14px 0 8px; font-size: 1em; }
+hr { margin: 32px 0; border: 0; border-top: 1px solid var(--rule); }
+img, embed { max-width: 100%; }
 
-.collapsible:after {
-  content: '\02795'; /* Unicode character for "plus" sign (+) */
-  font-size: 13px;
-  color: white;
-  float: right;
-  margin-left: 5px;
-}
+table { border-collapse: collapse; }
+th, td { padding: 10px; font-size: 0.85em; overflow-wrap: anywhere; vertical-align: top; }
 
-.active:after {
-  content: "\2796"; /* Unicode character for "minus" sign (-) */
-}
+/* source information */
+.info { margin: 12px 0 18px; padding: 12px 16px; background: var(--panel); }
+.info ul { margin: 0; padding: 0; list-style: none; columns: 2 380px; column-gap: 32px; }
+.info li { padding: 3px 0 3px 12.5em; text-indent: -12.5em; break-inside: avoid; }
+.info b { display: inline-block; width: 12.5em; text-indent: 0; font-weight: 600; color: var(--muted); }
 
-.tooltip {
-  position: absolute;
-  text-align: center;
-  width: auto;
-  height: auto;
-  padding: 5px;
-  font: 12px sans-serif;
-  background: lightsteelblue;
-  border: 1px solid #aaa;
-  border-radius: 4px;
-  pointer-events: none;
-}
+/* collapsible sections */
+.collapsible { width: 100%; margin-top: 6px; padding: 10px 14px; border: 1px solid var(--rule); border-radius: 4px; background: var(--panel); color: var(--text); font: 600 1em var(--font); text-align: left; cursor: pointer; }
+.collapsible::before { content: '+'; display: inline-block; width: 1.2em; }
+.collapsible.active::before { content: '\2212'; }
+.collapsible:hover { border-color: var(--link); }
+.content { display: none; padding: 4px 14px 14px; overflow-x: auto; }
+
+/* interactive spectrum viewer */
+.specview, .sv { width: 100%; }
+.sv svg { width: 100%; height: auto; display: block; background: var(--plot); font-family: var(--font, Arial), sans-serif; font-size: 13px; }
+.sv svg text { fill: var(--axis); }
+.sv-axis { font-size: 12px; color: var(--axis); }
+.sv-olabel, .sv-hlabel { font-size: 11px; }
+.sv-telluric { fill: var(--telluric); }
+.sv-final, .sv-exposure, .sv-order0, .sv-order1 { fill: none; }
+.sv-final { stroke: var(--final); stroke-width: 1.25; }
+.sv-unc { fill: var(--final); opacity: 0.25; }
+.sv-exposure { stroke: var(--exposure); stroke-width: 1; }
+.sv-order0 { stroke: var(--order-a); stroke-width: 3; }
+.sv-order1 { stroke: var(--order-b); stroke-width: 3; }
+.sv-hline { stroke: var(--hline); stroke-width: 1; stroke-dasharray: 4 3; }
+.sv-cross { stroke: var(--axis); }
+.sv-dot { fill: var(--final); stroke: var(--plot); stroke-width: 2; }
+.sv-bar { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; margin-bottom: 6px; font-size: 14px; }
+.sv-bar button { padding: 6px 12px; border: 1px solid var(--button); border-radius: 4px; background: var(--button); color: var(--button-text); font: inherit; cursor: pointer; }
+.sv-bar button:hover, .sv-bar button:focus-visible { outline: 2px solid var(--button); outline-offset: 2px; }
+.sv-bar input { accent-color: var(--button); vertical-align: -2px; }
+.sv-gap { width: 12px; }
+.sv-readout { min-height: 1.4em; padding-top: 4px; font-size: 14px; white-space: pre-wrap; }
+
+/* style buttons at the top of the page */
+.styles { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; margin-bottom: 14px; font-size: 14px; }
+.styles button { padding: 5px 12px; border: 1px solid var(--rule); border-radius: 4px; background: var(--button); color: var(--button-text); font: inherit; cursor: pointer; }
+.styles button[aria-pressed="true"] { background: var(--button-text); color: #111111; border-color: var(--button); }
+
+/* dark only: outline the dark buttons so they stand out from the dark page */
+[data-style="dark"] .sv-bar button, [data-style="dark"] .styles button { border-color: #6b7380; }
+[data-style="dark"] .sv-bar input { accent-color: var(--final); }
+
+/* compact only: colored title band and denser text */
+[data-style="compact"] body { max-width: 1280px; padding-top: 12px; }
+[data-style="compact"] h1 { margin: 0 -24px 14px; padding: 12px 24px; background: var(--heading); color: #ffffff; font-size: 1.5em; }
+[data-style="compact"] h2 { margin-top: 22px; }
+[data-style="compact"] .info ul { columns: 3 300px; }
+[data-style="compact"] .info li { padding-top: 1px; padding-bottom: 1px; }
+[data-style="compact"] .collapsible { padding: 6px 12px; }
+[data-style="compact"] hr { margin: 18px 0; }

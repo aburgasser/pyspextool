@@ -3,6 +3,7 @@
 # standard packages
 import copy
 import glob
+import json
 import logging
 logger = logging.getLogger(__name__)
 import os
@@ -25,6 +26,7 @@ from pyspextool.batch import batch
 from pyspextool.io.simbad_mirrors import select_simbad_mirror
 simbad_url = select_simbad_mirror()
 from pyspextool.io.files import extract_filestring,make_full_path
+from pyspextool.io.read import read_hlines_file,read_spectra_fits
 from pyspextool.pyspextoolerror import pySpextoolError
 
 DIR = os.path.dirname(os.path.abspath(__file__))
@@ -39,6 +41,10 @@ QA_PARAMETERS = {
 	'SINGLE_PLOT_TEMPLATE_FILE': os.path.join(DIR,'qa_singleplot_template.html'),
 	'DOUBLE_PLOT_TEMPLATE_FILE': os.path.join(DIR,'qa_doubleplot_template.html'),
 	'CSS_FILE' : os.path.join(DIR,'qa.css'),
+	'D3_FILE' : os.path.join(DIR,'d3.v7.min.js'),
+	'VIEWER_FILE' : os.path.join(DIR,'qa_viewer.js'),
+	'INTERACTIVE': True,
+	'STYLE': 'bright', # starting page style: bright, dark or compact
 	'PLOT_TYPE': '.png',
 	'NIMAGES': 3,
 	'IMAGE_WIDTH': 300,
@@ -78,6 +84,86 @@ def nicedate(
 			except: pass
 	if output==ut_date: logger.warning(' nicedate cannot covert UT date {}'.format(ut_date))
 	return output
+
+
+##############################
+##### INTERACTIVE VIEWER #####
+##############################
+
+def viewerSeries(file,kind,scale=None):
+	'''
+	Reads a spectral fits file into a list of series for the QA page viewer, one per order and aperture.
+	Uses the fits file because the csv files contain only the first order. 
+	'''
+	spec,info = read_spectra_fits(file)
+	orders,naps = list(info['orders']),int(info['napertures'])
+	if scale is None: scale = 10.**np.floor(np.log10(np.nanmedian(np.abs(spec[:,1,:]))))
+	num = lambda arr,fmt: [float(fmt.format(v)) if np.isfinite(v) else None for v in arr]
+	series = []
+	for i in range(spec.shape[0]):
+		w = np.isfinite(spec[i,0,:])
+		if np.sum(w)<2: continue
+		order = int(orders[i//naps]) if len(orders)>1 else None
+		series.append({'kind': kind, 'order': order, 'aperture': i%naps+1,
+			'x': num(spec[i,0,w],'{:.5f}'), 'f': num(spec[i,1,w]/scale,'{:.5g}'), 'u': num(spec[i,2,w]/scale,'{:.3g}')})
+	return series,scale,info
+
+
+def viewerHlines(wmin,wmax):
+	'''
+	Returns the infrared H I lines (vacuum wavelengths, from data/HI.dat) between two wavelengths in microns.
+	n is the upper level minus the lower level; smaller values are stronger lines within a series.
+	'''
+	greek = {'alpha': ('\u03b1',1), 'beta': ('\u03b2',2), 'gamma': ('\u03b3',3), 'delta': ('\u03b4',4), 'epsilon': ('\u03b5',5)}
+	lower = {'H': 2, 'Pa': 3, 'Br': 4, 'Pf': 5, 'Hu': 6}
+	lines = []
+	for w,_,label in zip(*read_hlines_file()):
+		if w<max(wmin,0.8) or w>wmax: continue
+		s,t = str(label).split()
+		if t in greek: lines.append({'x': float(w), 'name': s+greek[t][0], 'n': greek[t][1]})
+		else: lines.append({'x': float(w), 'name': '{} {}'.format(s,int(t)), 'n': int(t)-lower[s]})
+	return lines
+
+
+def makeViewer(fitsfile,label,fset,fnum,driver,qa_parameters,image_folder,spectra_folder,image):
+	'''
+	Writes the data file for one source and returns the html that displays it.
+	Reads from the proc folder when possible so that the plot always shows the latest reduction.
+	'''
+	sfold = os.path.join(qa_parameters['QA_FOLDER'],spectra_folder)
+	latest = lambda f: os.path.join(qa_parameters['PROC_FOLDER'],f) if os.path.exists(os.path.join(qa_parameters['PROC_FOLDER'],f)) else os.path.join(sfold,f)
+	name = os.path.basename(fitsfile)
+	series,scale,info = viewerSeries(latest(name),'final')
+
+# separate orders, if the final spectrum is merged
+	merged = 'merged' in label
+	calfile = latest('{}{}.fits'.format(driver['CALIBRATED_FILE_PREFIX'],fset))
+	if merged==True and os.path.exists(calfile)==True: series.extend(viewerSeries(calfile,'order',scale=scale)[0])
+
+# individual exposures
+	if label not in ['combined spectrum','single spectrum']:
+		indexinfo = {'nint': setup.state['nint'], 'prefix': driver['MERGED-ORDERS_FILE_PREFIX'] if merged==True else driver['CALIBRATED_FILE_PREFIX'],'suffix': '', 'extension': '.fits'}
+		for f in make_full_path('',fnum,indexinfo=indexinfo,exist=False):
+			f = latest(os.path.basename(f))
+			if os.path.exists(f)==True: series.extend(viewerSeries(f,'exposure',scale=scale)[0])
+
+# plain text version of the flux units
+	units = str(info['lyunits'])
+	for a,b in [('$',''),('\\mu','\u00b5'),('^{-1}','\u207b\u00b9'),('^{-2}','\u207b\u00b2')]: units = units.replace(a,b)
+	key = name.replace('.fits','')
+	exponent = '{:.0f}'.format(np.log10(scale)).translate(str.maketrans('-0123456789','\u207b\u2070\u00b9\u00b2\u00b3\u2074\u2075\u2076\u2077\u2078\u2079'))
+	if scale!=1: units = '10{} {}'.format(exponent,units)
+	ylabel = 'Reflectance' if str(info['lyunits']).strip()=='' else 'Flux'
+	if units.strip()!='': ylabel+=' ({})'.format(units.strip())
+	data = {'title': key, 'scale': scale, 'ylabel': ylabel, 'series': series,
+		'hlines': viewerHlines(min([s['x'][0] for s in series]),max([s['x'][-1] for s in series]))}
+	with open(os.path.join(sfold,key+'.js'),'w') as f:
+		f.write('window.QA_SPECTRA = window.QA_SPECTRA || {{}};\nwindow.QA_SPECTRA[{}] = {};\n'.format(json.dumps(key),json.dumps(data,separators=(',',':'))))
+
+	links = '[<a href="{}" target="_blank">image</a>]'.format(os.path.join(image_folder,image))
+	for x in ['.fits','.csv']:
+		if os.path.exists(os.path.join(sfold,key+x))==True: links+=' [<a href="{}" download="{}">{}</a>]'.format(os.path.join(spectra_folder,key+x),key+x,key+x)
+	return '<div class="specview" data-key="{}" data-src="{}">\n <img src="{}" width={}>\n</div>\n<p>{}: {}</p>\n'.format(key,os.path.join(spectra_folder,key+'.js'),os.path.join(image_folder,image),qa_parameters['IMAGE_WIDTH'],label,links)
 
 
 #############################
@@ -242,9 +328,13 @@ def makeQApage(
 	imodes = [x+', ' for x in imodes]
 	output_text = output_text.replace('[INSTRUMENT_MODES]',(''.join(imodes))[:-2])
 
-# add in CSS file
-	if os.path.exists(os.path.join(qa_parameters['QA_FOLDER'],os.path.basename(qa_parameters['CSS_FILE'])))==False:
-		shutil.copy2(qa_parameters['CSS_FILE'],qa_parameters['QA_FOLDER'])
+# starting page style
+	output_text = output_text.replace('[STYLE]',qa_parameters['STYLE'])
+
+# add in CSS and javascript files; always recopy so that older QA folders pick up changes
+	for x in ['CSS_FILE','D3_FILE','VIEWER_FILE']:
+		output_text = output_text.replace('[{}]'.format(x),os.path.basename(qa_parameters[x]))
+		shutil.copy2(qa_parameters[x],qa_parameters['QA_FOLDER'])
 
 # add in log - read in if necessary
 	lfiles = {'BFOLD': os.path.dirname(log_file), 'HTML': '', 'CSV': ''}
@@ -628,6 +718,13 @@ def makeQApage(
 				if os.path.exists(csvfile)==True:
 					ptxt = ptxt.replace('[CSV]','[<a href="{}" download="{}">{}</a>]'.format(os.path.join(spectra_folder,os.path.basename(csvfile)),os.path.basename(csvfile),os.path.basename(csvfile)))
 				else: ptxt=ptxt.replace('[CSV]','')
+# interactive viewer; the image stays inside it as the fallback
+				if qa_parameters['INTERACTIVE']==True and os.path.exists(fitsfile)==True:
+					try: ptxt = makeViewer(fitsfile,label,fsetf,fnum,driver,qa_parameters,image_folder,spectra_folder,os.path.basename(imfiles[0]))
+					except Exception as err: 
+						logger.warning(' Could not make interactive plot for {}, using image instead: {}'.format(os.path.basename(fitsfile),err))
+						ptxt = '<table>\n <tr>\n{}\n </tr>\n</table>\n'.format(ptxt)
+				else: ptxt = '<table>\n <tr>\n{}\n </tr>\n</table>\n'.format(ptxt)
 			else: 
 				ptxt=''
 			stxt = stxt.replace('[BEST_FILE]',ptxt)

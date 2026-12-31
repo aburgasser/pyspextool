@@ -37,7 +37,7 @@ include-package-data = true
 
 
 [tool.setuptools.package-data]
-"*" = ["*.dat","*.fits","*.csv","*.txt","*.css"] # includes the data files in instrument_data/ and data/ and batch/
+"*" = ["*.dat","*.fits","*.csv","*.txt","*.css","*.js","*.html"] # includes the data files in instrument_data/ and data/ and batch/
 
 [tool.setuptools_scm]
 

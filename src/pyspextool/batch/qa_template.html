@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 
-<html lang="en">
+<html lang="en" data-style="[STYLE]">
 <head>
   <meta charset="utf-8">
   <meta name="description" content="webpage for reviewing archival spectral reductions.">
@@ -13,12 +13,18 @@
   <link rel="stylesheet" href="https://aladin.u-strasbg.fr/AladinLite/api/v2/latest/aladin.min.css" />
 -->
 
-  <script type="text/javascript" src="https://code.jquery.com/jquery-1.12.1.min.js" charset="utf-8"></script>
-  <script src="https://d3js.org/d3.v7.min.js"></script>
+  <script src="[D3_FILE]"></script>
+  <script src="[VIEWER_FILE]"></script>
 
 </head>
 
 <body>
+<div class="styles">Page style:
+ <button type="button" data-set-style="bright">Bright</button>
+ <button type="button" data-set-style="dark">Dark</button>
+ <button type="button" data-set-style="compact">Compact</button>
+</div>
+
 <h1 id="top">pyspextool QA review for [INSTRUMENT] on [NICE_DATE]</h1>
 
 <h2 id="info">Observing information</h2>
