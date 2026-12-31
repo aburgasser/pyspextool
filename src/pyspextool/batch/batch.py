@@ -2403,7 +2403,7 @@ def batchReduce(
 
 # make post-cal qa page
 	if parameters['QA_CONTINUOUS']==True: 
-		qa.makeQApage(parameters['DRIVER_FILE'],cals_only=True,verbose=parameters['VERBOSE'])
+		qa.makeQApage(parameters['DRIVER_FILE'],log_file=parameters['LOG_FILE'],cals_only=True,verbose=parameters['VERBOSE'])
 		if parameters['VERBOSE']==True: logger.info(' QA page update with calibrations')
 
 
@@ -2937,7 +2937,7 @@ def batchReduce(
 					# 	qaoutfull = os.path.join(qafold,qaoutfile)
 					# 	shutil.copy2(qainfull,qaoutfull)
 					# 	if parameters['VERBOSE']==True: logger.info(' Copied {} to {}'.format(qainfull,qaoutfull))
-				else: logger.warning(' Could not find merged file {} in {}, skipping renaming'.format(infile,parameters['PROC_FOLDER']))
+				elif spar['MODE'] not in ['Prism','LowRes15']: logger.warning(' Could not find merged file {} in {}, skipping renaming'.format(infile,parameters['PROC_FOLDER']))
 
 
 # DO INDIVIDUAL FILES
@@ -3021,7 +3021,7 @@ def batchReduce(
 								if parameters['VERBOSE']==True: logger.info(' wrote out csv file {}'.format(outfile.replace('.fits','.csv')))
 								else:
 									if parameters['VERBOSE']==True: logger.info(' Individual calibrated file {} does not exist, skipping renaming'.format(os.path.basename(infile)))
-						else: logger.warning(' WARNING: could not find individual merged file {}, skipping renaming'.format(infile))
+						elif spar['MODE'] not in ['Prism','LowRes15']: logger.warning(' Could not find individual merged file {}, skipping renaming'.format(infile))
 
 
 # make post-cal qa page
