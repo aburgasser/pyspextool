@@ -8,7 +8,7 @@ state = {"instruments": ['uspex', 'spex'],
          "reduction_modes":['A','A-B','A-SKY'],
          "rectification_methods":['linear','cubic'],
          "vega_zmag":-0.03,
-         "vega_zfd":3.46e-9*10, # ergs s-1 cm-2 A-1
+         "vega_zfd":3.46e-9, # ergs s-1 cm-2 A-1
          "vega_zlambda":5556e-4, # microns
          "xunits":'um',
          "lxunits":r'$\mu$m'}

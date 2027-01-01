@@ -132,6 +132,22 @@ def define_aperture_parameters(
         # fmt: on
 
         #
+        # Every aperture needs a position
+        #
+
+        z = np.asarray(extract.state["doorders"]) == 1
+        lost = ~np.isfinite(np.asarray(extract.state["aperture_positions"], dtype=float)[z])
+        if np.any(lost):
+            orders = np.asarray(extract.state["orders"])[z][np.any(lost, axis=1)]
+            message = (
+                "No source found in every aperture of order(s) "
+                + ", ".join([str(o) for o in orders])
+                + ".  Check that the source is in the slit in both beams, or "
+                "give its position."
+            )
+            raise pySpextoolError(message)
+
+        #
         # Check user parameters against defaults
         #
 

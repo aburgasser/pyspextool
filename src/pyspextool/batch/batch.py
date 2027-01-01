@@ -264,6 +264,10 @@ OBSERVATION_PARAMETERS_REQUIRED = {
 	}
 
 # these are optional parameters applied to individual targets
+NO_SOURCE = 'No source found' # start of the error given by define_aperture_parameters() if there is no trace
+SIGNAL_LIMIT = 0.25 # spectra with less than this fraction of the typical signal of the set are flagged
+LAMP_DARK_LIMIT = 0.05 # lamp frames with less than this fraction of the typical signal have no light
+TELLURIC_TYPES = ['A0 V','reflectance','basic']
 EXTRACTION_PARAMETERS_OPTIONAL = {
 #	'USE_STORED_SOLUTION': False,
 	'INDIVIDUAL': {'alt':['IND','EACH','SINGLE'], 'default':True},
@@ -282,6 +286,7 @@ EXTRACTION_PARAMETERS_OPTIONAL = {
 	'BACKGROUND_REGIONS': {'alt':[], 'default':None},
 	'SCALE_RANGE': {'alt':[], 'default':[1.0,1.5]},
 	'SKY': {'alt':['SKY_FILE'], 'default':None},
+	'TELLURIC': {'alt':['CORRECTION','CORRECTION_TYPE'], 'default':None},
 }
 
 
@@ -395,7 +400,7 @@ def formatDate(date,output='YYYYMMDD'):
 		return date
 
 
-def quickMatch(coord,cat,quicksep=1*u.deg,minsep=30.*u.arcsecond,raCol='RA',deCol='DEC',maxnum=10000,closest=True,verbose=False):
+def quickMatch(coord,cat,quicksep=1*u.deg,minsep=30.*u.arcsecond,raCol='RA',deCol='DEC',maxnum=10000,closest=True,brightest='',verbose=False):
 	'''
 	Purpose
 	-------
@@ -425,6 +430,10 @@ def quickMatch(coord,cat,quicksep=1*u.deg,minsep=30.*u.arcsecond,raCol='RA',deCo
 
 	closest : bool, default=True
 		Return the closet match, otherwise return all matches within the quicksep scale
+
+	brightest : str, default=''
+		Name of a magnitude column. If given, the brightest match within minsep comes first instead of the closest. 
+		Catalogs can have a star twice, and the telescope is pointed at the bright one.
 
 	maxnum : int, default=10000
 		Maximum number of rows allowed after quick cut; if list exceeds this, return null output
@@ -509,6 +518,9 @@ def quickMatch(coord,cat,quicksep=1*u.deg,minsep=30.*u.arcsecond,raCol='RA',deCo
 		if verbose==True: logger.warning(' No entries remain; you may want to increase `minsep` value')
 		return None
 	dps.sort_values('SEPARATION',inplace=True)
+	if brightest!='':
+		mag = pd.to_numeric(dps[brightest],errors='coerce')
+		if mag.notna().any(): dps = pd.concat([dps.loc[[mag.idxmin()]],dps.drop(mag.idxmin())])
 	dps.reset_index(inplace=True,drop=True)
 
 # return dict or list of dicts
@@ -1105,6 +1117,60 @@ def repairData(folder,outfolder=''):
 	return outfolder,numbers,arcs,partial
 
 
+def ignoreDarkLamps(dp,signal):
+	'''
+	Purpose
+	-------
+	Finds flat and arc lamp frames without light, and sets their type to "ignore" in the log. A frame is dark if its 
+	signal is less than LAMP_DARK_LIMIT times the median for the same lamp, mode and slit on that night.
+
+	Parameters
+	----------
+	dp : pandas DataFrame
+		log entries; this is changed in place
+
+	signal : dict
+		signal in each lamp frame, as given by lampSignal(); the keys are the file names
+
+	Outputs
+	-------
+	list of the files that were ignored
+	'''
+	cals = dp[(dp['TYPE']=='calibration') & dp['FILE'].isin(list(signal.keys()))]
+	ignored = []
+	for _,dps in cals.groupby(['NAME','MODE','SLIT']):
+		values = np.array([signal[f] for f in dps['FILE']])
+		dark = values<LAMP_DARK_LIMIT*np.nanmedian(values)
+		ignored+=list(dps['FILE'][dark])
+	if len(ignored)>0:
+		dp.loc[dp['FILE'].isin(ignored),'TYPE'] = 'ignore'
+		logger.warning(' Lamp frames without light set to ignore: {}'.format(', '.join(sorted(ignored))))
+	return ignored
+
+
+def lampSignal(image,itime=1.):
+	'''
+	Purpose
+	-------
+	Measures the light in a flat or arc lamp frame: the range between the faint and bright pixels, per second. The 
+	brightest 0.5% are not used because they include hot pixels.
+
+	Parameters
+	----------
+	image : ndarray
+		raw image
+
+	itime : float, default=1.
+		integration time in seconds
+
+	Outputs
+	-------
+	float
+	'''
+	low,high = np.nanpercentile(image,[25,99.5])
+	return (high-low)/itime
+
+
 def ignoreIncompleteCalibrations(dp):
 	'''
 	Purpose
@@ -1123,7 +1189,7 @@ def ignoreIncompleteCalibrations(dp):
 	'''
 	cals = dp[(dp['TYPE']=='calibration') & dp['NAME'].isin([FLAT_NAME,ARC_NAME])]
 	number = [re.search(r'(\d+)\.[ab]\.fits',str(x)) for x in cals['FILE']]
-	cals = cals[[x!=None for x in number]].assign(NUMBER=[int(x.group(1)) for x in number if x!=None])
+	cals = cals.loc[np.array([x!=None for x in number],dtype=bool)].assign(NUMBER=[int(x.group(1)) for x in number if x!=None])
 	ignored = []
 	for m in sorted(set(cals['MODE'])):
 		dpm = cals[cals['MODE']==m].sort_values('NUMBER')
@@ -1253,6 +1319,7 @@ def processFolder(folder,verbose=False):
 	for k in list(HEADER_DATA.keys()): hpar[k] = []
 	hpar['FILE'] = []
 	partial = []
+	signal = {}
 	for i,f in enumerate(files):
 		hpar['FILE'].append(os.path.basename(f))
 		hdu = fits.open(f,ignore_missing_end=True)
@@ -1260,6 +1327,9 @@ def processFolder(folder,verbose=False):
 		header = hdu[0].header
 		if header.get('NAXIS1')==1024 and '.movie.' not in f:
 			if len(findDeadColumns(hdu[0].data/float(header.get('DIVISOR',1))))>DEAD_COLUMN_MAX: partial.append(os.path.basename(f))
+		if re.match(r'(flat|arc)(?!_off)',os.path.basename(f)):
+			try: signal[os.path.basename(f)] = lampSignal(hdu[0].data/float(header.get('DIVISOR',1)))
+			except Exception as e: logger.warning(' Could not measure the light in {}: {}'.format(os.path.basename(f),e))
 		hdu.close()
 		for k in list(HEADER_DATA.keys()):
 			ref = ''
@@ -1299,6 +1369,13 @@ def processFolder(folder,verbose=False):
 
 # fix coordinate strings
 	for k in ['RA','DEC']: dp[k] = [x.strip() for x in dp[k]]
+# missing coordinates: use the nearest file with the same name, or 0 if there is none
+	missing = (dp['RA']=='') | (dp['DEC']=='')
+	for i in dp.index[missing]:
+		same = dp.index[(dp['NAME']==dp.loc[i,'NAME']) & ~missing]
+		ref = same[np.argmin(np.abs(same-i))] if len(same)>0 else None
+		for k,zero in [('RA','00:00:00'),('DEC','+00:00:00')]: dp.loc[i,k] = dp.loc[ref,k] if ref is not None else zero
+		logger.warning(' No RA or DEC in the header of {}; using {}'.format(dp.loc[i,'FILE'],'the position in {}'.format(dp.loc[ref,'FILE']) if ref is not None else '0, 0'))
 	dp['DEC'] = ['+{}'.format(x) if x[0] not in ['-','+'] else x for x in dp['DEC']]
 	dp['RA'] = ['+{}'.format(x) if x[0] not in ['+'] else x for x in dp['RA']]
 	# for i in range(len(dp)):
@@ -1386,7 +1463,7 @@ def processFolder(folder,verbose=False):
 		if len(dpsel)>0:
 			dpsel.reset_index(inplace=True)
 			coord = SkyCoord(dpsel['RA'].iloc[0]+' '+dpsel['DEC'].iloc[0],unit=(u.hourangle, u.deg))
-			matched = quickMatch(coord,dp_acc,closest=True)
+			matched = quickMatch(coord,dp_acc,closest=True,brightest=ACC_COLS['LIT_VMAG'])
 			if matched!=None:
 				for x in list(ACC_COLS.keys()): 
 					dp.loc[dp['NAME']==n,x] = str(matched[ACC_COLS[x]]).replace(' ','')
@@ -1484,6 +1561,9 @@ def processFolder(folder,verbose=False):
 
 # drop frames with a partial readout
 	dropPartialReadouts(dp,partial)
+
+# ignore lamp frames taken with the lamp off
+	ignoreDarkLamps(dp,signal)
 
 # ignore calibration sets without flats or arcs
 	ignoreIncompleteCalibrations(dp)
@@ -1788,6 +1868,14 @@ def readDriver(
 						dp.at[dp.index[i],par] = int(options[k])
 						napsset = True
 					except: logger.warning(' Could not interpret {} = {} which must be an int; retaining {}'.format(par,options[k],dp[par].iloc[i]))
+					del options[k]
+# telluric correction type, if not the default for fixed (A0 V) or moving (reflectance) targets
+			par = 'TELLURIC'
+			for k in [par,*EXTRACTION_PARAMETERS_OPTIONAL[par]['alt']]:
+				if k in list(options.keys()):
+					val = [x for x in TELLURIC_TYPES if x.replace(' ','').upper()==str(options[k]).replace(' ','').replace('_','').upper()]
+					if len(val)==0: raise pySpextoolError('{} = {} for {} {} must be one of A0V, reflectance or basic'.format(k,options[k],dp['NAME'].iloc[i],dp['FILES'].iloc[i]))
+					dp.at[dp.index[i],par] = val[0]
 					del options[k]
 # nodding mode
 			for k in ['NOD','SUB','SUBTRACT']:
@@ -2674,6 +2762,36 @@ def combinedSets(parameters):
 	return output
 
 
+def checkSignal(files,limit=SIGNAL_LIMIT):
+	'''
+	Purpose
+	-------
+	Compares the signal in the extracted spectra of one source, and warns if some are much fainter than the others. This 
+	finds images where the source was not in the slit, for example when one of the two beams missed it.
+
+	Parameters
+	----------
+	files : list
+		full paths of the spectra files
+
+	limit : float
+		files with less than this fraction of the upper quartile of the signal are listed
+
+	Outputs
+	-------
+	list of the faint files
+	'''
+	signal = []
+	for f in files:
+		sp,info = read_spectra_fits(f)
+		signal.append(np.nanmax([np.nanmedian(x[1]) for x in sp]))
+	signal = np.array(signal)
+	if len(signal)<2: return []
+	faint = [os.path.basename(f) for f,x in zip(files,signal) if not x>=limit*np.nanpercentile(signal,75)]
+	if len(faint)>0: logger.warning(' Little or no signal in {} compared to the other spectra of this source; check that it was in the slit, and leave these pairs out of the driver if not'.format(', '.join(faint)))
+	return faint
+
+
 def writeCSV(file,spectra,info):
 	'''
 	Purpose
@@ -3183,7 +3301,7 @@ def batchReduce(
 # INSERT HERE GUESS ON +/- APERTURE SIGNS
 
 # now do the full extract
-								ps.extract.extract(
+								try: ps.extract.extract(
 									reduction_mode=spar['NOD'],
 									files=infiles, # do just a pair
 									flat_fullname=spar['FLAT_FILE'],
@@ -3204,6 +3322,10 @@ def batchReduce(
 									qa_write=True, # default, may not to make variable
 									verbose=parameters['VERBOSE'],
 									)
+# one pair without a source does not stop the night; combine reports the missing files
+								except pySpextoolError as e:
+									if NO_SOURCE not in str(e): raise
+									logger.warning(' Skipping files {} of {}: {}'.format(','.join([str(n) for n in fpair]),spar['NAME'],e))
 
 # make post-cal qa page
 					if parameters['QA_CONTINUOUS']==True: 
@@ -3257,10 +3379,12 @@ def batchReduce(
 							indexinfo = {'nint': setup.state['nint'], 'prefix': parameters['SPECTRA_FILE_PREFIX'], 'suffix': '', 'extension': '.fits'}
 							fnums =  extract_filestring(spar['FILES'],'index')
 							fnumstr = ''
+							spfiles = []
 							for nnn in fnums:
 								file = make_full_path(parameters['PROC_FOLDER'], [nnn], indexinfo=indexinfo,exist=False)[0]
 								if os.path.exists(file)==True: 
 									fnumstr+='{},'.format(int(nnn))
+									spfiles.append(file)
 								else: logger.warning(' Could not find file {}, not including in combine'.format(os.path.basename(file)))
 
 # no files - skip
@@ -3269,6 +3393,7 @@ def batchReduce(
 	# combine
 							else:
 								fnumstr=fnumstr[:-1]
+								checkSignal(spfiles)
 								if ',' not in fnumstr and str(spar['NOD']).upper()!='A-B' and spar['NAPS']>1:
 									raise pySpextoolError('Only one image of {} {} with {} apertures; combining it would average different sources'.format(spar['NAME'],spar['FILES'],spar['NAPS']))
 								ps.combine.combine(
@@ -3328,19 +3453,19 @@ def batchReduce(
 					tellfile = '{}{}'.format(parameters['TELLURIC_FILE_PREFIX'],csuf)
 
 # depends on fixed or moving source which method we use
-# ADD A CHOICE HERE WHEN BASIC CORRECTION DESIRED AS INPUT PARAMETER: E.G. TELLURIC=BASIC
-					if (spar['FIX-MOVE'].split('-')[0]).strip()=='moving': 
-						if parameters['VERBOSE']==True: logger.info(' moving target; doing reflectance telluric correction and flux calibration assuming G2 V standard')
-						correction_type = 'reflectance'
-					elif (spar['FIX-MOVE'].split('-')[0]).strip()=='fixed': 
-						if parameters['VERBOSE']==True: logger.info(' fixed target; doing standard telluric correction and flux calibration')
-						correction_type = 'A0 V'
-# raise error if B or V are nan - only an issue for A0V correction
-						if str(standard_data['bmag'])=='nan' or str(standard_data['vmag'])=='nan': 
-							raise pySpextoolError('One of the B = {:.2f} or V = {:.2f} magnitude of {} is nan; please correct the driver file'.format(standard_data['bmag'],standard_data['vmag'],standard_data['id']))
-					else: 
-						if parameters['VERBOSE']==True: logger.warning(' Target type {} not recognized, skipping flux/telluric correction'.format(spar['TYPE'].split('-')[0]))			
+# the option telluric= overrides this: A0V, reflectance, or basic (any standard with a known type and V magnitude)
+					fixmove = (spar['FIX-MOVE'].split('-')[0]).strip()
+					if fixmove not in ['fixed','moving']:
+						if parameters['VERBOSE']==True: logger.warning(' Target type {} not recognized, skipping flux/telluric correction'.format(spar['FIX-MOVE']))
 						continue
+					correction_type = spar['TELLURIC'] if spar['TELLURIC'] in TELLURIC_TYPES else {'moving':'reflectance','fixed':'A0 V'}[fixmove]
+					if correction_type=='A0 V' and standardClass(spar['STD_SPT'])=='G':
+						logger.warning(' {} is type {}, but the A0 V correction is used for {}; use telluric=basic or telluric=reflectance'.format(spar['STD_NAME'],spar['STD_SPT'],spar['NAME']))
+					if parameters['VERBOSE']==True: logger.info(' {} target; doing {} telluric correction'.format(fixmove,correction_type))
+# raise error if the magnitudes that are needed are nan
+					need = {'A0 V': ['bmag','vmag'], 'basic': ['vmag'], 'reflectance': []}[correction_type]
+					if any([str(standard_data[k])=='nan' for k in need]):
+						raise pySpextoolError('One of the B = {:.2f} or V = {:.2f} magnitude of {} is nan; please correct the driver file'.format(standard_data['bmag'],standard_data['vmag'],standard_data['id']))
 
 # NOTE: NEED TO PARAMETERIZE DEFAULTS FOR WRITE TELLURIC AND WRITE MODEL
 #				print(objfile,stdfile,standard_data,tellfile,outfile,correction_type)

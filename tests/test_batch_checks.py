@@ -2,6 +2,7 @@ import os
 
 import numpy as np
 import pandas as pd
+from astropy.coordinates import SkyCoord
 import pytest
 from astropy.io import fits
 
@@ -270,3 +271,48 @@ def test_write_csv(tmp_path):
     for k, name in enumerate(["x", "x-ap2", "x-ap3"]):
         data = np.loadtxt(tmp_path / f"{name}.csv", delimiter=",")
         assert np.array_equal(data, spectra[k, :3].T)
+
+
+def test_telluric_option(tmp_path):
+    driver = tmp_path / "driver.txt"
+    row = "SCI_SET SXD 0.3x15 fixed ps A-B V v {} f.fits w.fits S G2V 9-10 {}\n"
+    head = "STD_SET SXD 0.3x15 fixed ps A-B S G2V 1 1 v 9-10 f.fits w.fits None\n"
+    driver.write_text(head + row.format("1-2", "telluric=basic") + row.format("3-4", "None")
+                      + row.format("5-6", "telluric=A0V") + row.format("7-8", "telluric=Reflectance"))
+    t = batch.readDriver(str(driver))["TARGETS"]["TELLURIC"]
+    assert t[0] == "basic" and t[1] not in batch.TELLURIC_TYPES and t[2:] == ["A0 V", "reflectance"]
+    driver.write_text(head + row.format("1-2", "telluric=other"))
+    with pytest.raises(pySpextoolError):
+        batch.readDriver(str(driver))
+
+
+def test_no_lamp_frames_in_the_log():
+    dp = pd.DataFrame({"FILE": ["a0001.a.fits"], "NAME": ["x"], "TYPE": ["target"], "MODE": ["SXD"]})
+    assert batch.ignoreIncompleteCalibrations(dp) == []
+
+
+def test_ignore_dark_lamps():
+    files = [f"flat00{k:02d}.a.fits" for k in range(1, 9)]
+    dp = pd.DataFrame({"FILE": files, "NAME": [batch.FLAT_NAME] * 8, "TYPE": ["calibration"] * 8,
+                       "MODE": ["Prism"] * 6 + ["LXD1.9"] * 2, "SLIT": ["0.5x15"] * 8})
+    signal = dict(zip(files, [1000, 900, 2, 950, 1010, 980, 20, 21]))
+    assert batch.ignoreDarkLamps(dp, signal) == [files[2]]
+    assert list(dp["TYPE"]).count("ignore") == 1
+    image = np.zeros((100, 100)); image[0, :10] = 1e6  # hot pixels are not light
+    assert batch.lampSignal(image) == 0
+    image[40:80] = 500
+    assert batch.lampSignal(image) == 500
+
+
+def test_match_brightest():
+    cat = pd.DataFrame({"RA": [10.0, 10.003], "DEC": [5.0, 5.0], "VMAG": [8.5, 6.6]})
+    coord = SkyCoord(10.0005, 5.0, unit="deg")
+    assert batch.quickMatch(coord, cat)["VMAG"] == 8.5
+    assert batch.quickMatch(coord, cat, brightest="VMAG")["VMAG"] == 6.6
+
+
+def test_check_signal(monkeypatch):
+    flux = {"a": 10.0, "b": 9.0, "c": 0.1, "d": 8.0}
+    monkeypatch.setattr(batch, "read_spectra_fits", lambda f: (np.full((1, 4, 5), flux[f]), {}))
+    assert batch.checkSignal(list(flux)) == ["c"]
+    assert batch.checkSignal(["a"]) == []
