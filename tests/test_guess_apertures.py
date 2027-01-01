@@ -37,3 +37,33 @@ def test_close_guesses_stay_apart():
 def test_single_guess():
     out = _peaks([7.4], [1.0], [7.0])
     assert abs(out["peak_positions"][0, 0] - 7.4) < 0.05
+
+
+def test_auto_positive_peaks_only():
+    # Three stars, and a negative peak from a star in the sky image
+    angles = np.arange(0, 15, 0.15)
+    profile = sum(h * np.exp(-0.5 * ((angles - c) / 0.4) ** 2)
+                  for c, h in zip([1.4, 4.0, 7.3, 10.3], [-0.6, 0.2, 1.0, 0.7]))
+    info = {"angles": angles, "profile": profile,
+            "uncertainty": np.full(angles.size, 0.002)}
+    out = find_spatialprofile_peaks([info], {"method": "auto", "value": 3},
+                                    positive=True)
+    np.testing.assert_allclose(out["peak_positions"][0], [4.0, 7.3, 10.3], atol=0.1)
+    assert list(out["peak_signs"][0]) == [1, 1, 1]
+
+
+def test_fixed_positions_are_not_rounded():
+    # `fixed` uses the positions as they are, in every order
+    import pyspextool as ps
+    from pyspextool.extract import config
+    from pyspextool.extract.trace_apertures import trace_apertures
+
+    ps.pyspextool_setup("spex")
+    positions = np.tile([3.5, 5.9, 9.9], (2, 1))
+    config.state.update({
+        "select_done": True, "do_all_steps": False, "orders": np.array([5, 6]),
+        "doorders": np.array([1, 1]), "aperture_positions": positions,
+        "aperture_type": "fixed"})
+    trace_apertures(verbose=False, qa_show=False, qa_write=False)
+    np.testing.assert_allclose(config.state["tracecoeffs"][:, 0], positions.ravel())
+    assert np.all(config.state["tracecoeffs"][:, 1] == 0)

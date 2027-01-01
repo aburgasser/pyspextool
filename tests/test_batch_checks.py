@@ -242,3 +242,31 @@ def test_sky_and_background_options(tmp_path):
     assert t["APERTURE"] == [7.2, 1.5, 1.5] and t["PSF_RADIUS"] == [7.2, 2.0, 1.5]
     assert t["BACKGROUND_REGIONS"][2] == "0.5-2.5,12-14"
     assert not isinstance(t["BACKGROUND_REGIONS"][1], str)
+
+
+def test_naps_option(tmp_path):
+    driver = tmp_path / "driver.txt"
+    row = "SCI_SET SXD 0.3x15 fixed ps {} V v {} f.fits w.fits S A0V 9-10 {}\n"
+    head = "STD_SET SXD 0.3x15 fixed ps A-B S A0V 1 1 v 9-10 f.fits w.fits None\n"
+    driver.write_text(head + row.format("A-SKY", "1-6", "naps=3")
+                      + row.format("A-SKY", "7-8", "naps=3;fixed=4,7.3,10.3")
+                      + row.format("A", "11", "guess=4,7.3")
+                      + row.format("A", "12", "None")
+                      + row.format("A-B", "13-14", "None")
+                      + row.format("A-B", "15-16", "fixed=3,5,10,12"))
+    par = batch.readDriver(str(driver))
+    assert par["TARGETS"]["NAPS"] == [3, 3, 2, 1, 2, 4]
+    # sets with different numbers of apertures are separate sources
+    assert [g["INDEX"] for g in batch.combinedSets(par)] == [[0, 1], [2, 5], [3, 4]]
+    driver.write_text(head + row.format("A-SKY", "1-6", "naps=3;fixed=4,7.3"))
+    with pytest.raises(pySpextoolError):
+        batch.readDriver(str(driver))
+
+
+def test_write_csv(tmp_path):
+    spectra = np.arange(2 * 3 * 4 * 5, dtype=float).reshape(6, 4, 5)  # 2 orders, 3 apertures
+    batch.writeCSV(str(tmp_path / "x.fits"), spectra, {"napertures": 3})
+    assert sorted(os.listdir(tmp_path)) == ["x-ap2.csv", "x-ap3.csv", "x.csv"]
+    for k, name in enumerate(["x", "x-ap2", "x-ap3"]):
+        data = np.loadtxt(tmp_path / f"{name}.csv", delimiter=",")
+        assert np.array_equal(data, spectra[k, :3].T)

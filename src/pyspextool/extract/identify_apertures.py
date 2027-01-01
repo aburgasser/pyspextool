@@ -221,6 +221,8 @@ def identify_apertures(
         request,
         fwhm=parms["typical_seeing"],
         ybuffer=parms["ybuffer"],
+        positive=(extract.state["reduction_mode"] == "A"
+                  or extract.state["sky_subtract"]),
     )
 
     # Store the results

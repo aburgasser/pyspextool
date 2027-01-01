@@ -262,7 +262,7 @@ def trace_apertures(
 
     if use_aperture_positions==True:
 
-        tracecoeffs = np.full((int(norders * naps), 2), 0)
+        tracecoeffs = np.full((int(norders * naps), 2), 0.0)
         tracecoeffs[:, 0] = np.ravel(aperture_positions)
 
     #

@@ -1780,10 +1780,13 @@ def readDriver(
 					del options[k]
 # number of apertures
 			par = 'NAPS'
+			napsset = False
 			kys = [par,*EXTRACTION_PARAMETERS_OPTIONAL[par]['alt']]
 			for k in kys:
 				if k in list(options.keys()):
-					try: dp.at[dp.index[i],par] = int(options[k])
+					try: 
+						dp.at[dp.index[i],par] = int(options[k])
+						napsset = True
 					except: logger.warning(' Could not interpret {} = {} which must be an int; retaining {}'.format(par,options[k],dp[par].iloc[i]))
 					del options[k]
 # nodding mode
@@ -1792,6 +1795,18 @@ def readDriver(
 					if str(options[k]).strip().upper() in EXTRACTION_NODS:
 						dp.at[dp.index[i],'NOD'] = str(options[k]).strip().upper()
 					del options[k]
+
+# without a B beam there is one aperture unless NAPS is set; given positions determine the number of apertures
+			npos = len(dp['APERTURE_POSITIONS'].iloc[i])
+			nset = dp['NAPS'].iloc[i] if napsset==True else None
+			if nset is not None and nset<1: raise pySpextoolError('NAPS = {} for {} {} must be 1 or more'.format(nset,dp['NAME'].iloc[i],dp['FILES'].iloc[i]))
+			if dp['APERTURE_METHOD'].iloc[i] in ['guess','fixed']:
+				if nset is not None and nset!=npos: raise pySpextoolError('NAPS = {} for {} {} but {} aperture positions are given; fix the driver'.format(nset,dp['NAME'].iloc[i],dp['FILES'].iloc[i],npos))
+				dp.at[dp.index[i],'NAPS'] = npos
+			elif str(dp['NOD'].iloc[i]).upper()!='A-B':
+				if nset is None: dp.at[dp.index[i],'NAPS'] = 1
+			elif nset is not None and nset!=2: 
+				logger.warning(' NAPS = {} for {} {} is not used in A-B mode without positions; give all of them, e.g. guess=3.7,11.2'.format(nset,dp['NAME'].iloc[i],dp['FILES'].iloc[i]))
 
 # each aperture needs its own guess, so A-B needs two numbers, e.g. guess=3.7,11.2
 			if dp['APERTURE_METHOD'].iloc[i]=='guess' and str(dp['NOD'].iloc[i]).upper()=='A-B' and len(dp['APERTURE_POSITIONS'].iloc[i])<2:
@@ -2618,8 +2633,8 @@ def combinedSets(parameters):
 	Purpose
 	-------
 	Finds sources that are split into more than one set of files in the driver, for example to match each set to the 
-	standard closest in time and airmass. Sets are grouped if they have the same name, mode, slit and type (fixed or 
-	moving). A set with the option combine_sets=False is left out.
+	standard closest in time and airmass. Sets are grouped if they have the same name, mode, slit, type (fixed or 
+	moving) and number of apertures. A set with the option combine_sets=False is left out.
 
 	Parameters
 	----------
@@ -2639,7 +2654,10 @@ def combinedSets(parameters):
 	groups = {}
 	for i in range(len(targets['FILES'])):
 		if 'COMBINE_SETS' in list(targets.keys()) and targets['COMBINE_SETS'][i]==False: continue
-		groups.setdefault(tuple([str(targets[k][i]) for k in ['NAME','MODE','SLIT','FIX-MOVE']]),[]).append(i)
+# sets with different numbers of apertures cannot be combined
+		naps = targets['NAPS'][i] if 'NAPS' in list(targets.keys()) else 1
+		if naps>1 and str(targets['NOD'][i]).upper()=='A-B': naps = naps//2
+		groups.setdefault(tuple([str(targets[k][i]) for k in ['NAME','MODE','SLIT','FIX-MOVE']]+[naps]),[]).append(i)
 	output = []
 	for key,index in groups.items():
 		if len(index)<2: continue
@@ -2654,6 +2672,31 @@ def combinedSets(parameters):
 			continue
 		output.append(group)
 	return output
+
+
+def writeCSV(file,spectra,info):
+	'''
+	Purpose
+	-------
+	Writes the first order of each aperture to a csv file. The first aperture is saved with the name of the fits file, and the 
+	others with -ap2, -ap3, etc. added to the name.
+
+	Parameters
+	----------
+	file : str
+		full path of the fits file
+
+	spectra, info : ndarray, dict
+		outputs of read_spectra_fits()
+
+	Outputs
+	-------
+	None
+	'''
+	for k in range(int(info['napertures'])):
+		suffix = '' if k==0 else '-ap{}'.format(k+1)
+		np.savetxt(file.replace('.fits',suffix+'.csv'),spectra[k][:3].transpose(),header='wave,flux,unc',delimiter=',')
+	return
 
 
 def combineSets(group,parameters):
@@ -2718,8 +2761,8 @@ def combineSets(group,parameters):
 		outfile = os.path.join(proc,outname+'.fits')
 		if remake(outfile,[infile])==False: continue
 		shutil.copyfile(infile,outfile)
-		sp,_ = read_spectra_fits(outfile)
-		np.savetxt(outfile.replace('.fits','.csv'),sp[0][:3].transpose(),header='wave,flux,unc',delimiter=',')
+		sp,info = read_spectra_fits(outfile)
+		writeCSV(outfile,sp,info)
 		plot_spectra(infile,ytype='flux and uncertainty',title=outname,output_fullpath=os.path.join(parameters['QA_FOLDER'],outname+parameters['PLOT_TYPE']))
 		if parameters['VERBOSE']==True: logger.info(' Wrote combined spectrum {}.fits'.format(outname))
 	return
@@ -3005,7 +3048,6 @@ def batchReduce(
 						if k not in list(spar.keys()): spar[k] = EXTRACTION_PARAMETERS_OPTIONAL[k]['default']
 # some variants
 					if spar['NOD'] not in ['A-B']: 
-						spar['NAPS'] = 1
 						if spar['APERTURE_METHOD']=='psAminB': spar['APERTURE_METHOD'] = 'auto'
 					if spar['APERTURE_METHOD'] in ['auto','psAminB']: aperture_find = [spar['APERTURE_METHOD'],spar['NAPS']]
 					else: aperture_find = [spar['APERTURE_METHOD'],spar['APERTURE_POSITIONS']]
@@ -3070,7 +3112,6 @@ def batchReduce(
 						if k not in list(spar.keys()): spar[k] = EXTRACTION_PARAMETERS_OPTIONAL[k]['default']
 # some variants
 					if spar['NOD'] not in ['A-B']: 
-						spar['NAPS'] = 1
 						if spar['APERTURE_METHOD']=='psAminB': spar['APERTURE_METHOD'] = 'auto'
 					if spar['APERTURE_METHOD'] in ['auto','psAminB']: aperture_find = [spar['APERTURE_METHOD'],spar['NAPS']]
 					else: aperture_find = [spar['APERTURE_METHOD'],spar['APERTURE_POSITIONS']]
@@ -3228,6 +3269,8 @@ def batchReduce(
 	# combine
 							else:
 								fnumstr=fnumstr[:-1]
+								if ',' not in fnumstr and str(spar['NOD']).upper()!='A-B' and spar['NAPS']>1:
+									raise pySpextoolError('Only one image of {} {} with {} apertures; combining it would average different sources'.format(spar['NAME'],spar['FILES'],spar['NAPS']))
 								ps.combine.combine(
 									[parameters['SPECTRA_FILE_PREFIX'],fnumstr],
 									outfile,
@@ -3447,8 +3490,8 @@ def batchReduce(
 					if os.path.exists(os.path.join(parameters['PROC_FOLDER'],outfile.replace('.fits','.csv')))==True and parameters['OVERWRITE']==False:
 						if parameters['VERBOSE']==True: logger.info(' {} already created, skipping (use --overwrite option to remake)'.format(outfile.replace('.fits','.csv')))
 					else:
-						sp,_ = read_spectra_fits(os.path.join(parameters['PROC_FOLDER'],outfile))
-						np.savetxt(os.path.join(parameters['PROC_FOLDER'],outfile.replace('.fits','.csv')),sp[0][:3].transpose(),header='wave,flux,unc',delimiter=',')
+						sp,info = read_spectra_fits(os.path.join(parameters['PROC_FOLDER'],outfile))
+						writeCSV(os.path.join(parameters['PROC_FOLDER'],outfile),sp,info)
 						if parameters['VERBOSE']==True: logger.info(' wrote out csv file {}'.format(outfile.replace('.fits','.csv')))
 # copy QA files - skipping
 				# qafold = parameters['QA_FOLDER']
@@ -3484,8 +3527,8 @@ def batchReduce(
 					if os.path.exists(os.path.join(parameters['PROC_FOLDER'],outfile.replace('.fits','.csv')))==True and parameters['OVERWRITE']==False:
 						if parameters['VERBOSE']==True: logger.info(' {} already created, skipping (use --overwrite option to remake)'.format(outfile.replace('.fits','.csv')))
 					else:
-						sp,_ = read_spectra_fits(os.path.join(parameters['PROC_FOLDER'],outfile))
-						np.savetxt(os.path.join(parameters['PROC_FOLDER'],outfile.replace('.fits','.csv')),sp[0][:3].transpose(),header='wave,flux,unc',delimiter=',')
+						sp,info = read_spectra_fits(os.path.join(parameters['PROC_FOLDER'],outfile))
+						writeCSV(os.path.join(parameters['PROC_FOLDER'],outfile),sp,info)
 						if parameters['VERBOSE']==True: logger.info(' wrote out csv file {}'.format(outfile.replace('.fits','.csv')))
 # copy QA files -skipping
 					# qafold = spar['QA_FOLDER']
@@ -3531,8 +3574,8 @@ def batchReduce(
 							if os.path.exists(outfile.replace('.fits','.csv'))==True and parameters['OVERWRITE']==False:
 								if parameters['VERBOSE']==True: logger.info(' {} already created, skipping (use --overwrite option to remake)'.format(outfile.replace('.fits','.csv')))
 							else:
-								sp,_ = read_spectra_fits(outfile)
-								np.savetxt(outfile.replace('.fits','.csv'),sp[0][:3].transpose(),header='wave,flux,unc',delimiter=',')
+								sp,info = read_spectra_fits(outfile)
+								writeCSV(outfile,sp,info)
 								if parameters['VERBOSE']==True: logger.info(' wrote out csv file {}'.format(outfile.replace('.fits','.csv')))
 								else:
 									if parameters['VERBOSE']==True: logger.info(' Individual calibrated file {} does not exist, skipping renaming'.format(os.path.basename(infile)))
@@ -3578,8 +3621,8 @@ def batchReduce(
 							if os.path.exists(outfile.replace('.fits','.csv'))==True and parameters['OVERWRITE']==False:
 								if parameters['VERBOSE']==True: logger.info(' {} already created, skipping (use --overwrite option to remake)'.format(outfile.replace('.fits','.csv')))
 							else:
-								sp,_ = read_spectra_fits(outfile)
-								np.savetxt(outfile.replace('.fits','.csv'),sp[0][:3].transpose(),header='wave,flux,unc',delimiter=',')
+								sp,info = read_spectra_fits(outfile)
+								writeCSV(outfile,sp,info)
 								if parameters['VERBOSE']==True: logger.info(' wrote out csv file {}'.format(outfile.replace('.fits','.csv')))
 								else:
 									if parameters['VERBOSE']==True: logger.info(' Individual calibrated file {} does not exist, skipping renaming'.format(os.path.basename(infile)))

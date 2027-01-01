@@ -475,6 +475,7 @@ def load_image(
         raise pySpextoolError(message)
     
     extract.state['reduction_mode'] = reduction_mode
+    extract.state['sky_subtract'] = sky_subtract
 
     if extract.state['do_all_steps'] is False:
         logging.info(' Setting reduction mode to '+reduction_mode+'.')

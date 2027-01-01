@@ -983,7 +983,8 @@ def find_spatialprofile_peaks(
     method_info:dict,
     fwhm:int | float=0.8,
     ybuffer:int=1,
-    guess_limit:int | float=2.0
+    guess_limit:int | float=2.0,
+    positive:bool=False
 ):
     
     """
@@ -1037,7 +1038,11 @@ def find_spatialprofile_peaks(
         profile within `guess_limit` of its guess position, or up to halfway
         to the next guess if that is closer.  If the fitted position is
         outside of this range, the guess position is used.
-    
+
+    positive : {False, True}
+        Only used if `method` is 'auto'.  Set to True to search for positive
+        peaks only, for images without a B beam.  Negative peaks are then
+        sources in the sky image.
 
     Returns
     -------
@@ -1087,6 +1092,9 @@ def find_spatialprofile_peaks(
 
     check_parameter('find_spatialprofile_peaks', 'guess_limit', 
                     guess_limit, ['int', 'float'])
+
+    check_parameter('find_spatialprofile_peaks', 'positive', 
+                    positive, 'bool')
 
     # fmt: on
     
@@ -1184,7 +1192,7 @@ def find_spatialprofile_peaks(
 
             # Take the absolute values of the profile
 
-            abs_profile = np.abs(profile)
+            abs_profile = profile.copy() if positive else np.abs(profile)
 
             for j in range(npeaks):
                 
